@@ -1,0 +1,234 @@
+const std = @import("std");
+
+const HWND = ?*anyopaque;
+const HINSTANCE = ?*anyopaque;
+const HANDLE = ?*anyopaque;
+const WPARAM = usize;
+const LPARAM = isize;
+const LRESULT = isize;
+
+const WNDPROC = *const fn (
+    HWND,
+    u32,
+    WPARAM,
+    LPARAM,
+) callconv(.winapi) LRESULT;
+
+const WNDCLASSEXW = extern struct {
+    cbSize: u32 = @sizeOf(WNDCLASSEXW),
+    style: u32 = 0,
+    lpfnWndProc: WNDPROC,
+    cbClsExtra: i32 = 0,
+    cbWndExtra: i32 = 0,
+    hInstance: HINSTANCE = null,
+    hIcon: HANDLE = null,
+    hCursor: HANDLE = null,
+    hbrBackground: HANDLE = null,
+    lpszMenuName: ?[*:0]const u16 = null,
+    lpszClassName: [*:0]const u16,
+    hIconSm: HANDLE = null,
+};
+
+const POINT = extern struct {
+    x: i32,
+    y: i32,
+};
+
+const MSG = extern struct {
+    hwnd: HWND,
+    message: u32,
+    wParam: WPARAM,
+    lParam: LPARAM,
+    time: u32,
+    pt: POINT,
+    lPrivate: u32,
+};
+
+extern "kernel32" fn GetModuleHandleW(
+    ?[*:0]const u16,
+) callconv(.winapi) HINSTANCE;
+
+extern "user32" fn RegisterClassExW(
+    *const WNDCLASSEXW,
+) callconv(.winapi) u16;
+
+extern "user32" fn CreateWindowExW(
+    ex_style: u32,
+    class_name: [*:0]const u16,
+    window_name: [*:0]const u16,
+    style: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    parent: HWND,
+    menu: HANDLE,
+    instance: HINSTANCE,
+    param: ?*anyopaque,
+) callconv(.winapi) HWND;
+
+extern "user32" fn ShowWindow(
+    HWND,
+    i32,
+) callconv(.winapi) i32;
+
+extern "user32" fn UpdateWindow(
+    HWND,
+) callconv(.winapi) i32;
+
+extern "user32" fn DefWindowProcW(
+    HWND,
+    u32,
+    WPARAM,
+    LPARAM,
+) callconv(.winapi) LRESULT;
+
+extern "user32" fn TranslateMessage(
+    *const MSG,
+) callconv(.winapi) i32;
+
+extern "user32" fn DispatchMessageW(
+    *const MSG,
+) callconv(.winapi) LRESULT;
+
+extern "user32" fn PeekMessageW(
+    *MSG,
+    HWND,
+    u32,
+    u32,
+    u32,
+) callconv(.winapi) i32;
+
+extern "user32" fn PostQuitMessage(
+    i32,
+) callconv(.winapi) void;
+
+const WM_DESTROY = 0x0002;
+const PM_REMOVE = 0x0001;
+
+const WS_OVERLAPPEDWINDOW = 0x00CF0000;
+const CW_USEDEFAULT: i32 = @bitCast(@as(u32, 0x80000000));
+const SW_SHOWDEFAULT = 10;
+
+var g_should_close = false;
+
+fn wndProc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) callconv(.winapi) LRESULT {
+    switch (msg) {
+        WM_DESTROY => {
+            g_should_close = true;
+            PostQuitMessage(0);
+            return 0;
+        },
+        else => return DefWindowProcW(
+            hwnd,
+            msg,
+            wparam,
+            lparam,
+        ),
+    }
+}
+
+pub const Window = struct {
+    allocator: std.mem.Allocator,
+    width: i32,
+    height: i32,
+    title: []const u8,
+
+    hwnd: HWND = null,
+
+    pub fn init(
+        allocator: std.mem.Allocator,
+        width: i32,
+        height: i32,
+        title: []const u8,
+    ) Window {
+        return .{
+            .allocator = allocator,
+            .width = width,
+            .height = height,
+            .title = title,
+        };
+    }
+
+    pub fn create(self: *Window) !void {
+        const instance = GetModuleHandleW(null);
+
+        const class_name =
+            try std.unicode.utf8ToUtf16LeAllocZ(
+                self.allocator,
+                "ZigWindowClass",
+            );
+        defer self.allocator.free(class_name);
+
+        const title_utf16 =
+            try std.unicode.utf8ToUtf16LeAllocZ(
+                self.allocator,
+                self.title,
+            );
+        defer self.allocator.free(title_utf16);
+
+        const wc = WNDCLASSEXW{
+            .lpfnWndProc = wndProc,
+            .hInstance = instance,
+            .lpszClassName = class_name.ptr,
+        };
+
+        if (RegisterClassExW(&wc) == 0)
+            return error.RegisterClassFailed;
+
+        self.hwnd = CreateWindowExW(
+            0,
+            class_name.ptr,
+            title_utf16.ptr,
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            self.width,
+            self.height,
+            null,
+            null,
+            instance,
+            null,
+        ) orelse return error.CreateWindowFailed;
+
+        _ = ShowWindow(
+            self.hwnd,
+            SW_SHOWDEFAULT,
+        );
+
+        _ = UpdateWindow(
+            self.hwnd,
+        );
+    }
+
+    pub fn pollEvents(
+        self: *Window,
+    ) void {
+        _ = self;
+
+        var msg: MSG = undefined;
+
+        while (PeekMessageW(
+            &msg,
+            null,
+            0,
+            0,
+            PM_REMOVE,
+        ) != 0) {
+            _ = TranslateMessage(&msg);
+            _ = DispatchMessageW(&msg);
+        }
+    }
+
+    pub fn shouldClose(
+        self: *Window,
+    ) bool {
+        _ = self;
+        return g_should_close;
+    }
+};
