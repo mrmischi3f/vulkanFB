@@ -23,7 +23,7 @@ pub fn build(b: *std.Build) void {
     exe.root_module.addCMacro("VK_USE_PLATFORM_WIN32_KHR", "1");
     exe.root_module.linkSystemLibrary("user32", .{});
 
-    exe.subsystem = .Windows;
+    //exe.subsystem = .Windows;
 
     b.installArtifact(exe);
 
