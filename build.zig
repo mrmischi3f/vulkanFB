@@ -4,6 +4,11 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
+    // Vulkan SDK root, used to link against the loader (vulkan-1.lib).
+    // Defaults to the VULKAN_SDK env var set by the SDK installer.
+    const vulkan_sdk = b.option([]const u8, "vulkan-sdk", "Path to the Vulkan SDK (defaults to $VULKAN_SDK)") orelse
+        b.graph.environ_map.get("VULKAN_SDK");
+
     const exe = b.addExecutable(.{
         .name = "gl",
         .root_module = b.createModule(.{
@@ -14,13 +19,28 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
-    exe.root_module.addIncludePath(b.path("deps/include"));
-    exe.root_module.addIncludePath(b.path("deps/volk"));
-    exe.root_module.addCSourceFile(.{
-        .file = b.path("deps/volk/volk.c"),
-        .flags = &.{"-DVK_USE_PLATFORM_WIN32_KHR"},
+    // Zig 0.17 removed @cImport: C headers are translated ahead of time by a
+    // build step, and the result is exposed to Zig as the "c" module.
+    const translate_c = b.addTranslateC(.{
+        .root_source_file = b.path("c.h"),
+        .target = target,
+        .optimize = optimize,
     });
-    exe.root_module.addCMacro("VK_USE_PLATFORM_WIN32_KHR", "1");
+    translate_c.addIncludePath(b.path("deps/include"));
+    translate_c.defineCMacro("VK_USE_PLATFORM_WIN32_KHR", "1");
+    exe.root_module.addImport("c", translate_c.createModule());
+
+    // `zig build translate-c` writes the generated bindings to zig-out/c.zig
+    // so they can be browsed (the build itself uses them from the cache).
+    const translate_c_step = b.step("translate-c", "Write the translated C bindings to zig-out/c.zig");
+    translate_c_step.dependOn(&b.addInstallFile(translate_c.getOutput(), "c.zig").step);
+
+    if (vulkan_sdk) |sdk| {
+        exe.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "Lib" }) });
+    } else {
+        exe.step.dependOn(&b.addFail("Vulkan SDK not found: install it (sets VULKAN_SDK), or pass -Dvulkan-sdk=<path>").step);
+    }
+    exe.root_module.linkSystemLibrary("vulkan-1", .{});
     exe.root_module.linkSystemLibrary("user32", .{});
 
     //exe.subsystem = .Windows;

@@ -1,8 +1,6 @@
 const std = @import("std");
 const Window = @import("window.zig").Window;
-const c = @cImport({
-    @cInclude("volk.h");
-});
+const c = @import("c");
 
 pub const VkError = error{
     OutOfHostMemory,
@@ -70,7 +68,8 @@ pub const Engine = struct {
 
     pub fn initialize(self: Engine) !void {
         _ = self;
-        try check(c.volkInitialize());
-        std.debug.print("[+] Volk initialized", .{});
+        var extensionCount: u32 = 0;
+        try check(c.vkEnumerateInstanceExtensionProperties(null, &extensionCount, null));
+        std.debug.print("[+] Vulkan supports {d} extensions\n", .{extensionCount});
     }
 };

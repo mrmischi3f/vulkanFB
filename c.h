@@ -1,0 +1,3 @@
+// C headers exposed to Zig. Translated at build time by the `translate-c`
+// step in build.zig and imported in Zig as `@import("c")`.
+#include <vulkan/vulkan.h>
