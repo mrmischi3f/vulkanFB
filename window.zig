@@ -103,6 +103,10 @@ extern "user32" fn PostQuitMessage(
     i32,
 ) callconv(.winapi) void;
 
+extern "user32" fn DestroyWindow(
+    HWND,
+) callconv(.winapi) void;
+
 const WM_DESTROY = 0x0002;
 const PM_REMOVE = 0x0001;
 
@@ -230,5 +234,9 @@ pub const Window = struct {
     ) bool {
         _ = self;
         return g_should_close;
+    }
+
+    pub fn close(self: *Window) void {
+        DestroyWindow(self.hwnd);
     }
 };
