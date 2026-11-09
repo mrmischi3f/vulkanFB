@@ -64,10 +64,13 @@ fn debugMessengerCreateInfo() c.VkDebugUtilsMessengerCreateInfoEXT {
 }
 
 const VulkanContext = struct {
-    appInfo: ?c.VkApplicationInfo,
+    appInfo: c.VkApplicationInfo,
     instance: c.VkInstance,
+    surface: c.VkSurfaceKHR,
     debugMessenger: c.VkDebugUtilsMessengerEXT,
     physicalDevice: PhysicalDevice,
+    device: c.VkDevice,
+    vmaAlloc: c.VmaAllocator,
 };
 
 pub const Engine = struct {
@@ -80,10 +83,13 @@ pub const Engine = struct {
             .allocator = alloc,
             .window = window,
             .context = .{
-                .appInfo = null,
+                .appInfo = .{}, // zero-initialized: not optional, so it can't be null
                 .instance = null,
+                .surface = null,
                 .debugMessenger = null,
                 .physicalDevice = undefined, // set by selectPhysicalDevice() in initialize()
+                .device = null,
+                .vmaAlloc = null,
             },
         };
     }
@@ -93,8 +99,11 @@ pub const Engine = struct {
         try check(c.vkEnumerateInstanceExtensionProperties(null, &extensionCount, null));
         std.debug.print("[+] Vulkan supports {d} extensions\n", .{extensionCount});
         try self.createVulkanInstance();
+        try self.createVulkanSurface();
         try self.setupDebugMessenger();
         try self.selectPhysicalDevice();
+        try self.createLogicalDevice();
+        try self.createVMA();
     }
 
     pub fn clean(self: *Engine) void {
@@ -104,6 +113,8 @@ pub const Engine = struct {
                 @ptrCast(c.vkGetInstanceProcAddr(self.context.instance, "vkDestroyDebugUtilsMessengerEXT"));
             if (destroyDebugUtilsMessenger) |destroy| destroy(self.context.instance, self.context.debugMessenger, null);
         }
+        c.vkDestroyDevice(self.context.device, null);
+        c.vkDestroySurfaceKHR(self.context.instance, self.context.surface, null);
         c.vkDestroyInstance(self.context.instance, null);
     }
 
@@ -129,6 +140,88 @@ pub const Engine = struct {
         device.getDetails();
         // Copy the struct by value: it stays valid after the deferred deinit() frees the list.
         self.context.physicalDevice = device.*;
+    }
+
+    fn createVulkanSurface(self: *Engine) !void {
+        const createSurfaceInfo: c.VkWin32SurfaceCreateInfoKHR = .{
+            .sType = c.VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,
+            .flags = 0,
+            .pNext = null,
+            .hinstance = self.window.?.instance,
+            .hwnd = self.window.?.hwnd,
+        };
+
+        try check(c.vkCreateWin32SurfaceKHR(self.context.instance, &createSurfaceInfo, null, &self.context.surface));
+        std.debug.print("[*] Surface created\n", .{});
+    }
+
+    fn createLogicalDevice(self: *Engine) !void {
+        // Loking for a graphical queue
+        var queueFamilyCount: u32 = 0;
+        c.vkGetPhysicalDeviceQueueFamilyProperties2(self.context.physicalDevice.deviceHandler, &queueFamilyCount, null);
+        const queueFamilies = try self.allocator.alloc(c.VkQueueFamilyProperties, queueFamilyCount);
+        defer self.allocator.free(queueFamilies);
+        c.vkGetPhysicalDeviceQueueFamilyProperties(self.context.physicalDevice.deviceHandler, &queueFamilyCount, queueFamilies.ptr);
+        const queueFamily: u32 = for (queueFamilies, 0..) |family, i| {
+            if (family.queueFlags & c.VK_QUEUE_GRAPHICS_BIT != 0) break @intCast(i);
+        } else return error.NoGraphicsQueue;
+
+        const qfpriorities: f32 = 1.0;
+        const queueCreateInfo = c.VkDeviceQueueCreateInfo{
+            .sType = c.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+            .queueFamilyIndex = queueFamily,
+            .queueCount = 1,
+            .pQueuePriorities = &qfpriorities,
+        };
+
+        // Create the logical device!!!!
+        const deviceExtensions = [_][*:0]const u8{
+            c.VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+        };
+
+        var enabledVk12Features: c.VkPhysicalDeviceVulkan12Features = .{
+            .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+            .descriptorIndexing = c.VK_TRUE,
+            .shaderSampledImageArrayNonUniformIndexing = c.VK_TRUE,
+            .descriptorBindingVariableDescriptorCount = c.VK_TRUE,
+            .runtimeDescriptorArray = c.VK_TRUE,
+            .bufferDeviceAddress = c.VK_TRUE,
+        };
+        const enabledVk13Features: c.VkPhysicalDeviceVulkan13Features = .{
+            .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+            .pNext = &enabledVk12Features,
+            .synchronization2 = c.VK_TRUE,
+            .dynamicRendering = c.VK_TRUE,
+        };
+        const enabledVk10Features: c.VkPhysicalDeviceFeatures = .{ .samplerAnisotropy = c.VK_TRUE };
+
+        const deviceCI: c.VkDeviceCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+            .pNext = &enabledVk13Features,
+            .queueCreateInfoCount = 1,
+            .pQueueCreateInfos = &queueCreateInfo,
+            .enabledExtensionCount = deviceExtensions.len,
+            .ppEnabledExtensionNames = &deviceExtensions,
+            .pEnabledFeatures = &enabledVk10Features,
+        };
+
+        try check(c.vkCreateDevice(
+            self.context.physicalDevice.deviceHandler,
+            &deviceCI,
+            null,
+            &self.context.device,
+        ));
+        std.debug.print("[*] Logical device created\n", .{});
+    }
+
+    fn createVMA(self: *Engine) !void {
+        const allocatorInfo: c.VmaAllocatorCreateInfo = .{
+            .physicalDevice = self.context.physicalDevice.deviceHandler,
+            .device = self.context.device,
+            .instance = self.context.instance,
+            .vulkanApiVersion = c.VK_API_VERSION_1_3,
+        };
+        try check(c.vmaCreateAllocator(&allocatorInfo, &self.context.vmaAlloc));
     }
 
     fn createVulkanInstance(self: *Engine) !void {
