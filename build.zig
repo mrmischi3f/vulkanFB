@@ -6,8 +6,12 @@ pub fn build(b: *std.Build) void {
 
     // Vulkan SDK root, used to link against the loader (vulkan-1.lib).
     // Defaults to the VULKAN_SDK env var set by the SDK installer.
-    const vulkan_sdk = b.option([]const u8, "vulkan-sdk", "Path to the Vulkan SDK (defaults to $VULKAN_SDK)") orelse
-        b.graph.environ_map.get("VULKAN_SDK");
+    // Env vars aren't tracked by the configure cache, so reading one poisons it
+    // (configure re-runs every build) to avoid reusing a stale SDK path.
+    const vulkan_sdk = b.option([]const u8, "vulkan-sdk", "Path to the Vulkan SDK (defaults to $VULKAN_SDK)") orelse blk: {
+        b.graph.poisonCache();
+        break :blk b.graph.environ_map.get("VULKAN_SDK");
+    };
 
     const exe = b.addExecutable(.{
         .name = "gl",
