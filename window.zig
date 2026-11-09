@@ -142,6 +142,7 @@ pub const Window = struct {
     width: i32,
     height: i32,
     title: []const u8,
+    instance: HINSTANCE,
 
     hwnd: HWND = null,
 
@@ -156,6 +157,7 @@ pub const Window = struct {
             .width = width,
             .height = height,
             .title = title,
+            .instance = GetModuleHandleW(null),
         };
     }
 
