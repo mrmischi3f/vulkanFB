@@ -5,6 +5,7 @@ const c = @import("c");
 const vkResult = @import("vkResult.zig");
 const PhysicalDevices = @import("physicalDevice.zig").PhysicalDevices;
 const PhysicalDevice = @import("physicalDevice.zig").PhysicalDevice;
+const LogicalDevice = @import("logicalDevice.zig").LogicalDevice;
 const check = vkResult.check;
 
 // Validation layers are only enabled in Debug builds.
@@ -70,7 +71,7 @@ const VulkanContext = struct {
     surfaceCapabilities: c.VkSurfaceCapabilitiesKHR,
     debugMessenger: c.VkDebugUtilsMessengerEXT,
     physicalDevice: PhysicalDevice,
-    device: c.VkDevice,
+    logicalDevice: LogicalDevice,
     vmaAlloc: c.VmaAllocator,
     swapchain: c.VkSwapchainKHR,
     swapchainImages: []c.VkImage,
@@ -94,7 +95,7 @@ pub const Engine = struct {
                 .surfaceCapabilities = std.mem.zeroes(c.VkSurfaceCapabilitiesKHR),
                 .debugMessenger = null,
                 .physicalDevice = undefined, // set by selectPhysicalDevice() in initialize()
-                .device = null,
+                .logicalDevice = std.mem.zeroes(LogicalDevice),
                 .vmaAlloc = null,
                 .swapchain = null,
                 .swapchainImages = &.{},
@@ -117,6 +118,10 @@ pub const Engine = struct {
         try self.createSwapchainImagesViews();
     }
 
+    pub fn render(self: Engine) void {
+        _ = self;
+    }
+
     pub fn clean(self: *Engine) void {
         if (enableValidationLayers) {
             // Extension function: not exported by vulkan-1.lib, loaded at runtime.
@@ -126,14 +131,14 @@ pub const Engine = struct {
         }
 
         for (self.context.swapchainImageViews) |imageView| {
-            c.vkDestroyImageView(self.context.device, imageView, null);
+            c.vkDestroyImageView(self.context.logicalDevice.deviceHandler, imageView, null);
         }
 
         self.allocator.free(self.context.swapchainImageViews);
         self.allocator.free(self.context.swapchainImages);
 
-        c.vkDestroySwapchainKHR(self.context.device, self.context.swapchain, null);
-        c.vkDestroyDevice(self.context.device, null);
+        c.vkDestroySwapchainKHR(self.context.logicalDevice.deviceHandler, self.context.swapchain, null);
+        c.vkDestroyDevice(self.context.logicalDevice.deviceHandler, null);
         c.vkDestroySurfaceKHR(self.context.instance, self.context.surface, null);
         c.vkDestroyInstance(self.context.instance, null);
     }
@@ -177,67 +182,16 @@ pub const Engine = struct {
 
     fn createLogicalDevice(self: *Engine) !void {
         // Loking for a graphical queue
-        var queueFamilyCount: u32 = 0;
-        c.vkGetPhysicalDeviceQueueFamilyProperties2(self.context.physicalDevice.deviceHandler, &queueFamilyCount, null);
-        const queueFamilies = try self.allocator.alloc(c.VkQueueFamilyProperties, queueFamilyCount);
-        defer self.allocator.free(queueFamilies);
-        c.vkGetPhysicalDeviceQueueFamilyProperties(self.context.physicalDevice.deviceHandler, &queueFamilyCount, queueFamilies.ptr);
-        const queueFamily: u32 = for (queueFamilies, 0..) |family, i| {
-            if (family.queueFlags & c.VK_QUEUE_GRAPHICS_BIT != 0) break @intCast(i);
-        } else return error.NoGraphicsQueue;
-
-        const qfpriorities: f32 = 1.0;
-        const queueCreateInfo = c.VkDeviceQueueCreateInfo{
-            .sType = c.VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-            .queueFamilyIndex = queueFamily,
-            .queueCount = 1,
-            .pQueuePriorities = &qfpriorities,
-        };
-
-        // Create the logical device!!!!
-        const deviceExtensions = [_][*:0]const u8{
-            c.VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-        };
-
-        var enabledVk12Features: c.VkPhysicalDeviceVulkan12Features = .{
-            .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-            .descriptorIndexing = c.VK_TRUE,
-            .shaderSampledImageArrayNonUniformIndexing = c.VK_TRUE,
-            .descriptorBindingVariableDescriptorCount = c.VK_TRUE,
-            .runtimeDescriptorArray = c.VK_TRUE,
-            .bufferDeviceAddress = c.VK_TRUE,
-        };
-        const enabledVk13Features: c.VkPhysicalDeviceVulkan13Features = .{
-            .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-            .pNext = &enabledVk12Features,
-            .synchronization2 = c.VK_TRUE,
-            .dynamicRendering = c.VK_TRUE,
-        };
-        const enabledVk10Features: c.VkPhysicalDeviceFeatures = .{ .samplerAnisotropy = c.VK_TRUE };
-
-        const deviceCI: c.VkDeviceCreateInfo = .{
-            .sType = c.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-            .pNext = &enabledVk13Features,
-            .queueCreateInfoCount = 1,
-            .pQueueCreateInfos = &queueCreateInfo,
-            .enabledExtensionCount = deviceExtensions.len,
-            .ppEnabledExtensionNames = &deviceExtensions,
-            .pEnabledFeatures = &enabledVk10Features,
-        };
-
-        try check(c.vkCreateDevice(
-            self.context.physicalDevice.deviceHandler,
-            &deviceCI,
-            null,
-            &self.context.device,
-        ));
-        std.debug.print("[*] Logical device created\n", .{});
+        self.context.logicalDevice = try LogicalDevice.init(self.allocator, self.context.physicalDevice);
+        if (self.context.logicalDevice.isInit()) {
+            std.debug.print("[*] Logical device created\n", .{});
+        }
     }
 
     fn createVMA(self: *Engine) !void {
         const allocatorInfo: c.VmaAllocatorCreateInfo = .{
             .physicalDevice = self.context.physicalDevice.deviceHandler,
-            .device = self.context.device,
+            .device = self.context.logicalDevice.deviceHandler,
             .instance = self.context.instance,
             .vulkanApiVersion = c.VK_API_VERSION_1_3,
         };
@@ -298,7 +252,7 @@ pub const Engine = struct {
             .presentMode = c.VK_PRESENT_MODE_FIFO_KHR,
         };
         try check(c.vkCreateSwapchainKHR(
-            self.context.device,
+            self.context.logicalDevice.deviceHandler,
             &swapchainCreateInfo,
             null,
             &self.context.swapchain,
@@ -309,9 +263,9 @@ pub const Engine = struct {
     fn createSwapchainImagesViews(self: *Engine) !void {
         // Get the swapchain images first
         var imageCount: u32 = 0;
-        try check(c.vkGetSwapchainImagesKHR(self.context.device, self.context.swapchain, &imageCount, null));
+        try check(c.vkGetSwapchainImagesKHR(self.context.logicalDevice.deviceHandler, self.context.swapchain, &imageCount, null));
         self.context.swapchainImages = try self.allocator.alloc(c.VkImage, imageCount);
-        try check(c.vkGetSwapchainImagesKHR(self.context.device, self.context.swapchain, &imageCount, self.context.swapchainImages.ptr));
+        try check(c.vkGetSwapchainImagesKHR(self.context.logicalDevice.deviceHandler, self.context.swapchain, &imageCount, self.context.swapchainImages.ptr));
         // Create image views for each image??
         self.context.swapchainImageViews = try self.allocator.alloc(c.VkImageView, self.context.swapchainImages.len);
         const componentsInfo: c.VkComponentMapping = .{
@@ -338,8 +292,8 @@ pub const Engine = struct {
                 .components = componentsInfo,
                 .subresourceRange = resourceRange,
             };
-            try check(c.vkCreateImageView(self.context.device, &imageViewCreateInfo, null, imageView));
-            std.debug.print("[*]ImageView created\n", .{});
+            try check(c.vkCreateImageView(self.context.logicalDevice.deviceHandler, &imageViewCreateInfo, null, imageView));
+            std.debug.print("[*] ImageView created\n", .{});
         }
     }
 };
