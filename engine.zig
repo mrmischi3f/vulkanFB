@@ -67,10 +67,14 @@ const VulkanContext = struct {
     appInfo: c.VkApplicationInfo,
     instance: c.VkInstance,
     surface: c.VkSurfaceKHR,
+    surfaceCapabilities: c.VkSurfaceCapabilitiesKHR,
     debugMessenger: c.VkDebugUtilsMessengerEXT,
     physicalDevice: PhysicalDevice,
     device: c.VkDevice,
     vmaAlloc: c.VmaAllocator,
+    swapchain: c.VkSwapchainKHR,
+    swapchainImages: []c.VkImage,
+    swapchainImageViews: []c.VkImageView,
 };
 
 pub const Engine = struct {
@@ -86,10 +90,14 @@ pub const Engine = struct {
                 .appInfo = .{}, // zero-initialized: not optional, so it can't be null
                 .instance = null,
                 .surface = null,
+                .surfaceCapabilities = std.mem.zeroes(c.VkSurfaceCapabilitiesKHR),
                 .debugMessenger = null,
                 .physicalDevice = undefined, // set by selectPhysicalDevice() in initialize()
                 .device = null,
                 .vmaAlloc = null,
+                .swapchain = null,
+                .swapchainImages = &.{},
+                .swapchainImageViews = &.{},
             },
         };
     }
@@ -104,6 +112,8 @@ pub const Engine = struct {
         try self.selectPhysicalDevice();
         try self.createLogicalDevice();
         try self.createVMA();
+        try self.createSwapchain();
+        try self.createSwapchainImagesViews();
     }
 
     pub fn clean(self: *Engine) void {
@@ -113,6 +123,15 @@ pub const Engine = struct {
                 @ptrCast(c.vkGetInstanceProcAddr(self.context.instance, "vkDestroyDebugUtilsMessengerEXT"));
             if (destroyDebugUtilsMessenger) |destroy| destroy(self.context.instance, self.context.debugMessenger, null);
         }
+
+        for (self.context.swapchainImageViews) |imageView| {
+            c.vkDestroyImageView(self.context.device, imageView, null);
+        }
+
+        self.allocator.free(self.context.swapchainImageViews);
+        self.allocator.free(self.context.swapchainImages);
+
+        c.vkDestroySwapchainKHR(self.context.device, self.context.swapchain, null);
         c.vkDestroyDevice(self.context.device, null);
         c.vkDestroySurfaceKHR(self.context.instance, self.context.surface, null);
         c.vkDestroyInstance(self.context.instance, null);
@@ -257,5 +276,69 @@ pub const Engine = struct {
 
         try check(c.vkCreateInstance(&createInfo, null, &self.context.instance));
         std.debug.print("[*] Vulkan Instance Created\n", .{});
+    }
+
+    fn createSwapchain(self: *Engine) !void {
+        var surfaceCapabilities: c.VkSurfaceCapabilitiesKHR = .{};
+        try check(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(self.context.physicalDevice.deviceHandler, self.context.surface, &surfaceCapabilities));
+        self.context.surfaceCapabilities = surfaceCapabilities;
+        const imageFormat: c.VkFormat = c.VK_FORMAT_B8G8R8A8_SRGB;
+        const swapchainCreateInfo: c.VkSwapchainCreateInfoKHR = .{
+            .sType = c.VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            .surface = self.context.surface,
+            .minImageCount = surfaceCapabilities.minImageCount,
+            .imageFormat = imageFormat,
+            .imageColorSpace = c.VK_COLORSPACE_SRGB_NONLINEAR_KHR,
+            .imageExtent = surfaceCapabilities.currentExtent,
+            .imageArrayLayers = 1,
+            .imageUsage = c.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            .preTransform = c.VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+            .compositeAlpha = c.VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+            .presentMode = c.VK_PRESENT_MODE_FIFO_KHR,
+        };
+        try check(c.vkCreateSwapchainKHR(
+            self.context.device,
+            &swapchainCreateInfo,
+            null,
+            &self.context.swapchain,
+        ));
+        std.debug.print("[*] Swapchain created\n", .{});
+    }
+
+    fn createSwapchainImagesViews(self: *Engine) !void {
+        // Get the swapchain images first
+        var imageCount: u32 = 0;
+        try check(c.vkGetSwapchainImagesKHR(self.context.device, self.context.swapchain, &imageCount, null));
+        self.context.swapchainImages = try self.allocator.alloc(c.VkImage, imageCount);
+        try check(c.vkGetSwapchainImagesKHR(self.context.device, self.context.swapchain, &imageCount, self.context.swapchainImages.ptr));
+        // Create image views for each image??
+        self.context.swapchainImageViews = try self.allocator.alloc(c.VkImageView, self.context.swapchainImages.len);
+        const componentsInfo: c.VkComponentMapping = .{
+            .r = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+            .g = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+            .b = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+            .a = c.VK_COMPONENT_SWIZZLE_IDENTITY,
+        };
+
+        const resourceRange: c.VkImageSubresourceRange = .{
+            .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        };
+
+        for (self.context.swapchainImageViews, 0..) |*imageView, index| {
+            const imageViewCreateInfo: c.VkImageViewCreateInfo = .{
+                .sType = c.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                .image = self.context.swapchainImages[index],
+                .viewType = c.VK_IMAGE_VIEW_TYPE_2D,
+                .format = c.VK_FORMAT_B8G8R8A8_SRGB,
+                .components = componentsInfo,
+                .subresourceRange = resourceRange,
+            };
+            try check(c.vkCreateImageView(self.context.device, &imageViewCreateInfo, null, imageView));
+            std.debug.print("[*]ImageView created\n", .{});
+        }
     }
 };
