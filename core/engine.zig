@@ -6,6 +6,7 @@ const vkResult = @import("vkResult.zig");
 const PhysicalDevices = @import("physicalDevice.zig").PhysicalDevices;
 const PhysicalDevice = @import("physicalDevice.zig").PhysicalDevice;
 const LogicalDevice = @import("logicalDevice.zig").LogicalDevice;
+const FrameData = @import("frame.zig").FrameData;
 const check = vkResult.check;
 
 // Validation layers are only enabled in Debug builds.
@@ -64,6 +65,43 @@ fn debugMessengerCreateInfo() c.VkDebugUtilsMessengerCreateInfoEXT {
     };
 }
 
+fn transitionImage(
+    cmd: c.VkCommandBuffer,
+    image: c.VkImage,
+    oldLayout: c.VkImageLayout,
+    newLayout: c.VkImageLayout,
+    srcStage: c.VkPipelineStageFlags2,
+    srcAccess: c.VkAccessFlags2,
+    dstStage: c.VkPipelineStageFlags2,
+    dstAccess: c.VkAccessFlags2,
+) void {
+    const barrier: c.VkImageMemoryBarrier2 = .{
+        .sType = c.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+        .srcStageMask = srcStage,
+        .srcAccessMask = srcAccess,
+        .dstStageMask = dstStage,
+        .dstAccessMask = dstAccess,
+        .oldLayout = oldLayout,
+        .newLayout = newLayout,
+        .srcQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
+        .image = image,
+        .subresourceRange = .{
+            .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        },
+    };
+    const dependencyInfo: c.VkDependencyInfo = .{
+        .sType = c.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .imageMemoryBarrierCount = 1,
+        .pImageMemoryBarriers = &barrier,
+    };
+    c.vkCmdPipelineBarrier2(cmd, &dependencyInfo);
+}
+
 const VulkanContext = struct {
     appInfo: c.VkApplicationInfo,
     instance: c.VkInstance,
@@ -76,13 +114,16 @@ const VulkanContext = struct {
     swapchain: c.VkSwapchainKHR,
     swapchainImages: []c.VkImage,
     swapchainImageViews: []c.VkImageView,
+    frames: []FrameData,
+    renderSemaphores: []c.VkSemaphore,
 };
 
 pub const Engine = struct {
     allocator: std.mem.Allocator,
     window: ?*Window,
     context: VulkanContext,
-    frameFlightCount: i32 = 2,
+    frameFlightCount: usize = 2,
+    frameNumber: usize = 0,
 
     pub fn create(alloc: std.mem.Allocator, window: *Window) Engine {
         return .{
@@ -100,6 +141,8 @@ pub const Engine = struct {
                 .swapchain = null,
                 .swapchainImages = &.{},
                 .swapchainImageViews = &.{},
+                .frames = &.{},
+                .renderSemaphores = &.{},
             },
         };
     }
@@ -116,13 +159,126 @@ pub const Engine = struct {
         try self.createVMA();
         try self.createSwapchain();
         try self.createSwapchainImagesViews();
+        try self.createFrames();
     }
 
-    pub fn render(self: Engine) void {
-        _ = self;
+    pub fn render(self: *Engine) !void {
+        const frame = &self.context.frames[self.frameNumber % self.frameFlightCount];
+        const device = self.context.logicalDevice.deviceHandler;
+        const queue = self.context.logicalDevice.deviceQueue;
+        const timeout = std.math.maxInt(u64);
+
+        // 1. Wait until the GPU is done with this frame slot, then re-arm the fence
+        try check(c.vkWaitForFences(device, 1, &frame.renderFence, c.VK_TRUE, timeout));
+        try check(c.vkResetFences(device, 1, &frame.renderFence));
+
+        // 2. Acquire the next swapchain image
+        var imageIndex: u32 = 0;
+        try check(c.vkAcquireNextImageKHR(device, self.context.swapchain, timeout, frame.swapchainSemaphore, null, &imageIndex));
+        const image = self.context.swapchainImages[imageIndex];
+        const renderSemaphore = &self.context.renderSemaphores[imageIndex];
+
+        // 3. Record the command buffer
+        const cmd = frame.commandBuffer;
+        try check(c.vkResetCommandPool(device, frame.commandPool, 0));
+        const beginInfo: c.VkCommandBufferBeginInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            .flags = c.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+        };
+        try check(c.vkBeginCommandBuffer(cmd, &beginInfo));
+
+        // UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
+        transitionImage(
+            cmd,
+            image,
+            c.VK_IMAGE_LAYOUT_UNDEFINED,
+            c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            c.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            0,
+            c.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            c.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        );
+
+        // Clear happens here, via loadOp = CLEAR
+        const colorAttachment: c.VkRenderingAttachmentInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView = self.context.swapchainImageViews[imageIndex],
+            .imageLayout = c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = c.VK_ATTACHMENT_STORE_OP_STORE,
+            .clearValue = .{ .color = .{ .float32 = .{ 0.1, 0.2, 0.4, 1.0 } } },
+        };
+        const renderingInfo: c.VkRenderingInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_RENDERING_INFO,
+            .renderArea = .{
+                .offset = .{ .x = 0, .y = 0 },
+                .extent = self.context.surfaceCapabilities.currentExtent,
+            },
+            .layerCount = 1,
+            .colorAttachmentCount = 1,
+            .pColorAttachments = &colorAttachment,
+        };
+        c.vkCmdBeginRendering(cmd, &renderingInfo);
+        // draw calls go here later
+        c.vkCmdEndRendering(cmd);
+
+        // COLOR_ATTACHMENT_OPTIMAL -> PRESENT_SRC_KHR
+        transitionImage(
+            cmd,
+            image,
+            c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            c.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            c.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            c.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            c.VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+            0,
+        );
+
+        try check(c.vkEndCommandBuffer(cmd));
+
+        // 4. Submit: wait for the acquired image, signal render-finished + fence
+        const cmdInfo: c.VkCommandBufferSubmitInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+            .commandBuffer = cmd,
+        };
+        const waitInfo: c.VkSemaphoreSubmitInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .semaphore = frame.swapchainSemaphore,
+            .stageMask = c.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        };
+        const signalInfo: c.VkSemaphoreSubmitInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .semaphore = renderSemaphore.*,
+            .stageMask = c.VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
+        };
+        const submitInfo: c.VkSubmitInfo2 = .{
+            .sType = c.VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+            .waitSemaphoreInfoCount = 1,
+            .pWaitSemaphoreInfos = &waitInfo,
+            .commandBufferInfoCount = 1,
+            .pCommandBufferInfos = &cmdInfo,
+            .signalSemaphoreInfoCount = 1,
+            .pSignalSemaphoreInfos = &signalInfo,
+        };
+        try check(c.vkQueueSubmit2(queue, 1, &submitInfo, frame.renderFence));
+
+        // 5. Present once rendering is finished
+        const presentInfo: c.VkPresentInfoKHR = .{
+            .sType = c.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+            .waitSemaphoreCount = 1,
+            .pWaitSemaphores = renderSemaphore,
+            .swapchainCount = 1,
+            .pSwapchains = &self.context.swapchain,
+            .pImageIndices = &imageIndex,
+        };
+        try check(c.vkQueuePresentKHR(queue, &presentInfo));
+
+        self.frameNumber += 1;
     }
 
     pub fn clean(self: *Engine) void {
+        _ = c.vkDeviceWaitIdle(self.context.logicalDevice.deviceHandler);
+
         if (enableValidationLayers) {
             // Extension function: not exported by vulkan-1.lib, loaded at runtime.
             const destroyDebugUtilsMessenger: c.PFN_vkDestroyDebugUtilsMessengerEXT =
@@ -130,14 +286,22 @@ pub const Engine = struct {
             if (destroyDebugUtilsMessenger) |destroy| destroy(self.context.instance, self.context.debugMessenger, null);
         }
 
+        for (self.context.renderSemaphores) |sem| c.vkDestroySemaphore(self.context.logicalDevice.deviceHandler, sem, null);
+        self.allocator.free(self.context.renderSemaphores);
+
         for (self.context.swapchainImageViews) |imageView| {
             c.vkDestroyImageView(self.context.logicalDevice.deviceHandler, imageView, null);
         }
+        for (self.context.frames) |*frame| {
+            frame.clear(self.context.logicalDevice);
+        }
 
+        self.allocator.free(self.context.frames);
         self.allocator.free(self.context.swapchainImageViews);
         self.allocator.free(self.context.swapchainImages);
 
         c.vkDestroySwapchainKHR(self.context.logicalDevice.deviceHandler, self.context.swapchain, null);
+        c.vmaDestroyAllocator(self.context.vmaAlloc);
         c.vkDestroyDevice(self.context.logicalDevice.deviceHandler, null);
         c.vkDestroySurfaceKHR(self.context.instance, self.context.surface, null);
         c.vkDestroyInstance(self.context.instance, null);
@@ -182,10 +346,18 @@ pub const Engine = struct {
 
     fn createLogicalDevice(self: *Engine) !void {
         // Loking for a graphical queue
-        self.context.logicalDevice = try LogicalDevice.init(self.allocator, self.context.physicalDevice);
+        self.context.logicalDevice = try LogicalDevice.init(self.allocator, self.context.physicalDevice, self.context.surface);
         if (self.context.logicalDevice.isInit()) {
             std.debug.print("[*] Logical device created\n", .{});
         }
+    }
+
+    fn createFrames(self: *Engine) !void {
+        self.context.frames = try self.allocator.alloc(FrameData, self.frameFlightCount);
+        for (0..self.frameFlightCount) |index| {
+            self.context.frames[index] = try FrameData.init(self.context.logicalDevice);
+        }
+        std.debug.print("[*] Frames created\n", .{});
     }
 
     fn createVMA(self: *Engine) !void {
@@ -294,6 +466,11 @@ pub const Engine = struct {
             };
             try check(c.vkCreateImageView(self.context.logicalDevice.deviceHandler, &imageViewCreateInfo, null, imageView));
             std.debug.print("[*] ImageView created\n", .{});
+        }
+        self.context.renderSemaphores = try self.allocator.alloc(c.VkSemaphore, imageCount);
+        const semaphoreInfo: c.VkSemaphoreCreateInfo = .{ .sType = c.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+        for (self.context.renderSemaphores) |*sem| {
+            try check(c.vkCreateSemaphore(self.context.logicalDevice.deviceHandler, &semaphoreInfo, null, sem));
         }
     }
 };

@@ -8,7 +8,7 @@ pub const LogicalDevice = struct {
     deviceQueue: c.VkQueue,
     queueFamilyIndex: u32,
 
-    pub fn init(allocator: std.mem.Allocator, physicalDevice: PhysicalDevice) !LogicalDevice {
+    pub fn init(allocator: std.mem.Allocator, physicalDevice: PhysicalDevice, surface: c.VkSurfaceKHR) !LogicalDevice {
         var logicalDevice: LogicalDevice = std.mem.zeroes(LogicalDevice);
 
         var queueFamilyCount: u32 = 0;
@@ -17,7 +17,9 @@ pub const LogicalDevice = struct {
         defer allocator.free(queueFamilies);
         c.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.deviceHandler, &queueFamilyCount, queueFamilies.ptr);
         const queueFamily: u32 = for (queueFamilies, 0..) |family, i| {
-            if (family.queueFlags & c.VK_QUEUE_GRAPHICS_BIT != 0) break @intCast(i);
+            var presentSupport: c.VkBool32 = c.VK_FALSE;
+            try check(c.vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice.deviceHandler, @intCast(i), surface, &presentSupport));
+            if (family.queueFlags & c.VK_QUEUE_GRAPHICS_BIT != 0 and presentSupport == c.VK_TRUE) break @intCast(i);
         } else return error.NoGraphicsQueue;
         // Saving the queue index
         logicalDevice.queueFamilyIndex = queueFamily;
