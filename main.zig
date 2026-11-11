@@ -1,6 +1,6 @@
 const std = @import("std");
 const Window = @import("window.zig").Window;
-const Engine = @import("engine.zig").Engine;
+const Engine = @import("core/engine.zig").Engine;
 
 pub fn main() !void {
     var gpa: std.heap.DebugAllocator(.{}) = .init;

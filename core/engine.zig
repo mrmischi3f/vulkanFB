@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const Window = @import("window.zig").Window;
+const Window = @import("../window.zig").Window;
 const c = @import("c");
 const vkResult = @import("vkResult.zig");
 const PhysicalDevices = @import("physicalDevice.zig").PhysicalDevices;
@@ -81,6 +81,7 @@ pub const Engine = struct {
     allocator: std.mem.Allocator,
     window: ?*Window,
     context: VulkanContext,
+    frameFlightCount: i32 = 2,
 
     pub fn create(alloc: std.mem.Allocator, window: *Window) Engine {
         return .{
