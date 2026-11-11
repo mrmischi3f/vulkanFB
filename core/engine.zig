@@ -206,7 +206,7 @@ pub const Engine = struct {
             .imageLayout = c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
             .storeOp = c.VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue = .{ .color = .{ .float32 = .{ 0.1, 0.2, 0.4, 1.0 } } },
+            .clearValue = .{ .color = .{ .float32 = .{ 0.0, 0.0, 0.0, 1.0 } } },
         };
         const renderingInfo: c.VkRenderingInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_RENDERING_INFO,
