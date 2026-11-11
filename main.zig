@@ -15,6 +15,7 @@ pub fn main() !void {
 
     while (!window.shouldClose()) {
         window.pollEvents();
+        engine.render();
     }
 
     engine.clean();
