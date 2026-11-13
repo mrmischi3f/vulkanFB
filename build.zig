@@ -13,6 +13,23 @@ pub fn build(b: *std.Build) void {
         break :blk b.graph.environ_map.get("VULKAN_SDK");
     };
 
+    const Shader = struct { src: []const u8, stage: []const u8, out: []const u8 };
+    const shaders = [_]Shader{
+        .{ .src = "vertex.glsl", .stage = "vertex", .out = "vertex.spv" },
+        .{ .src = "frag.glsl", .stage = "fragment", .out = "fragment.spv" },
+    };
+
+    for (shaders) |sh| {
+        const compile = b.addSystemCommand(&.{ "glslc", "--target-env=vulkan1.3" });
+        compile.addArg(b.fmt("-fshader-stage={s}", .{sh.stage})); // must come before the input file
+        compile.addFileArg(b.path(b.fmt("shaders/{s}", .{sh.src})));
+        compile.addArg("-o");
+        const spv = compile.addOutputFileArg(sh.out);
+
+        const install = b.addInstallFileWithDir(spv, .{ .custom = "shaders" }, sh.out);
+        b.getInstallStep().dependOn(&install.step);
+    }
+
     const exe = b.addExecutable(.{
         .name = "gl",
         .root_module = b.createModule(.{
