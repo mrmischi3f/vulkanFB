@@ -20,13 +20,13 @@ pub const Pipeline = struct {
             .primitiveRestartEnable = c.VK_FALSE,
         };
 
-        const depthStencil: c.VkPipelineDepthStencilStateCreateInfo = .{
-            .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-            .depthTestEnable = 1,
-            .depthWriteEnable = 1,
-            .depthCompareOp = c.VK_COMPARE_OP_LESS,
-            .stencilTestEnable = 0,
-        };
+        // const depthStencil: c.VkPipelineDepthStencilStateCreateInfo = .{
+        //     .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        //     .depthTestEnable = 1,
+        //     .depthWriteEnable = 1,
+        //     .depthCompareOp = c.VK_COMPARE_OP_LESS,
+        //     .stencilTestEnable = 0,
+        // };
 
         const viewportState: c.VkPipelineViewportStateCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
@@ -96,7 +96,7 @@ pub const Pipeline = struct {
             .pViewportState = &viewportState,
             .pRasterizationState = &rasterizer,
             .pMultisampleState = &multisample,
-            .pDepthStencilState = &depthStencil,
+            //.pDepthStencilState = &depthStencil,
             .pColorBlendState = &colorBlend,
             .pDynamicState = &dynamicState,
             .layout = retPipeline.layout,

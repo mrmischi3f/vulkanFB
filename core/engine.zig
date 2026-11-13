@@ -131,6 +131,7 @@ pub const Engine = struct {
     mainPipeline: ?Pipeline,
 
     pub fn create(alloc: std.mem.Allocator, io: std.Io, window: *Window) Engine {
+        std.debug.print("ImGui: {s}\n", .{c.ImGui_GetVersion()});
         return .{
             .allocator = alloc,
             .io = io,
