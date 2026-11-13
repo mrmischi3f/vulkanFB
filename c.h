@@ -2,3 +2,7 @@
 // step in build.zig and imported in Zig as `@import("c")`.
 #include <vulkan/vulkan.h>
 #include "vk_mem_alloc.h"
+
+#include "dcimgui.h"
+#include "dcimgui_impl_vulkan.h"
+#include "dcimgui_impl_win32.h"
