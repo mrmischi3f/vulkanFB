@@ -8,11 +8,12 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
     const allocator = gpa.allocator();
-    var window = Window.init(allocator, 800, 800, "Vulkan Stuff");
+    var window = Window.init(allocator, 1280, 720, "Vulkan Stuff");
     try window.create();
 
     var engine = Engine.create(allocator, io, &window);
     try engine.initialize();
+    errdefer engine.clean();
 
     while (!window.shouldClose()) {
         window.pollEvents();

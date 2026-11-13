@@ -1,4 +1,5 @@
 const std = @import("std");
+const c = @import("c");
 
 const HWND = ?*anyopaque;
 const HINSTANCE = ?*anyopaque;
@@ -44,6 +45,12 @@ const MSG = extern struct {
     lPrivate: u32,
 };
 
+const WM_SIZE = 0x0005;
+
+var g_resized = false;
+var g_width: u32 = 0;
+var g_height: u32 = 0;
+
 extern "kernel32" fn GetModuleHandleW(
     ?[*:0]const u16,
 ) callconv(.winapi) HINSTANCE;
@@ -76,6 +83,8 @@ extern "user32" fn UpdateWindow(
     HWND,
 ) callconv(.winapi) i32;
 
+extern "c" fn cImGui_WndProcHandler(HWND, u32, WPARAM, LPARAM) callconv(.c) LRESULT;
+
 extern "user32" fn DefWindowProcW(
     HWND,
     u32,
@@ -107,6 +116,10 @@ extern "user32" fn DestroyWindow(
     HWND,
 ) callconv(.winapi) void;
 
+extern "user32" fn LoadCursorW(HINSTANCE, usize) callconv(.winapi) HANDLE;
+
+const IDC_ARROW: usize = 32512;
+
 const WM_DESTROY = 0x0002;
 const PM_REMOVE = 0x0001;
 
@@ -122,18 +135,22 @@ fn wndProc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) callconv(.winapi) LRESULT {
+    if (cImGui_WndProcHandler(hwnd, msg, wparam, lparam) != 0) return 1;
+
     switch (msg) {
         WM_DESTROY => {
             g_should_close = true;
             PostQuitMessage(0);
             return 0;
         },
-        else => return DefWindowProcW(
-            hwnd,
-            msg,
-            wparam,
-            lparam,
-        ),
+        WM_SIZE => {
+            const l: usize = @bitCast(lparam);
+            g_width = @intCast(l & 0xFFFF);
+            g_height = @intCast((l >> 16) & 0xFFFF);
+            g_resized = true;
+            return 0;
+        },
+        else => return DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
 
@@ -181,6 +198,7 @@ pub const Window = struct {
         const wc = WNDCLASSEXW{
             .lpfnWndProc = wndProc,
             .hInstance = instance,
+            .hCursor = LoadCursorW(null, IDC_ARROW),
             .lpszClassName = class_name.ptr,
         };
 
@@ -240,5 +258,20 @@ pub const Window = struct {
 
     pub fn close(self: *Window) void {
         DestroyWindow(self.hwnd);
+    }
+
+    pub fn wasResized(self: *Window) bool {
+        _ = self;
+        return g_resized;
+    }
+
+    pub fn clearResized(self: *Window) void {
+        _ = self;
+        g_resized = false;
+    }
+
+    pub fn isMinimized(self: *Window) bool {
+        _ = self;
+        return g_width == 0 or g_height == 0;
     }
 };

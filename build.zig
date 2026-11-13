@@ -88,6 +88,7 @@ pub fn build(b: *std.Build) void {
             "dcimgui.cpp",
             "dcimgui_impl_vulkan.cpp",
             "dcimgui_impl_win32.cpp",
+            "wndproc_shim.cpp",
         },
         .flags = &.{
             "-std=c++17",

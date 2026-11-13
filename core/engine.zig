@@ -9,6 +9,7 @@ const LogicalDevice = @import("logicalDevice.zig").LogicalDevice;
 const FrameData = @import("frame.zig").FrameData;
 const Shader = @import("shader.zig").Shader;
 const Pipeline = @import("pipeline.zig").Pipeline;
+const Gui = @import("debug.zig").Gui;
 const check = vkResult.check;
 
 // Validation layers are only enabled in Debug builds.
@@ -129,6 +130,7 @@ pub const Engine = struct {
     frameNumber: usize = 0,
     mainShader: ?Shader,
     mainPipeline: ?Pipeline,
+    gui: Gui = .{},
 
     pub fn create(alloc: std.mem.Allocator, io: std.Io, window: *Window) Engine {
         std.debug.print("ImGui: {s}\n", .{c.ImGui_GetVersion()});
@@ -169,27 +171,51 @@ pub const Engine = struct {
         try self.createSwapchain();
         try self.createSwapchainImagesViews();
         try self.createFrames();
+
+        try self.setupImgui();
+
         try self.createMainShader("zig-out/shaders/vertex.spv", "zig-out/shaders/fragment.spv");
         try self.createPipeline();
     }
 
     pub fn render(self: *Engine) !void {
+        const win = &self.window.?;
+
+        // Minimized: skip the whole frame before touching fences or acquiring
+        if (win.*.isMinimized()) return;
+
         const frame = &self.context.frames[self.frameNumber % self.frameFlightCount];
         const device = self.context.logicalDevice.deviceHandler;
         const queue = self.context.logicalDevice.deviceQueue;
         const timeout = std.math.maxInt(u64);
 
-        // 1. Wait until the GPU is done with this frame slot, then re-arm the fence
+        // 1. Wait until the GPU is done with this frame slot (do NOT reset yet)
         try check(c.vkWaitForFences(device, 1, &frame.renderFence, c.VK_TRUE, timeout));
+
+        // 2. Acquire. Handled by hand: OUT_OF_DATE returns early (nothing was acquired
+        //    or signaled). SUBOPTIMAL is a success code and must keep rendering.
+        var imageIndex: u32 = 0;
+        const acquire = c.vkAcquireNextImageKHR(device, self.context.swapchain, timeout, frame.swapchainSemaphore, null, &imageIndex);
+        if (acquire == c.VK_ERROR_OUT_OF_DATE_KHR) {
+            try self.recreateSwapchain();
+            return;
+        }
+        if (acquire != c.VK_SUCCESS and acquire != c.VK_SUBOPTIMAL_KHR) return error.AcquireFailed;
+
+        // 3. We are definitely going to submit now, so re-arm the fence
         try check(c.vkResetFences(device, 1, &frame.renderFence));
 
-        // 2. Acquire the next swapchain image
-        var imageIndex: u32 = 0;
-        try check(c.vkAcquireNextImageKHR(device, self.context.swapchain, timeout, frame.swapchainSemaphore, null, &imageIndex));
         const image = self.context.swapchainImages[imageIndex];
         const renderSemaphore = &self.context.renderSemaphores[imageIndex];
+        const extent = self.context.surfaceCapabilities.currentExtent;
 
-        // 3. Record the command buffer
+        // 4. ImGui: start the frame and build the UI
+        self.gui.beginFrame();
+        c.ImGui_SetNextWindowPos(.{ .x = 20, .y = 20 }, c.ImGuiCond_FirstUseEver);
+        c.ImGui_SetNextWindowSize(.{ .x = 400, .y = 500 }, c.ImGuiCond_FirstUseEver);
+        c.ImGui_ShowDemoWindow(null);
+
+        // 5. Record the command buffer
         const cmd = frame.commandBuffer;
         try check(c.vkResetCommandPool(device, frame.commandPool, 0));
         const beginInfo: c.VkCommandBufferBeginInfo = .{
@@ -210,7 +236,6 @@ pub const Engine = struct {
             c.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
         );
 
-        // Clear happens here, via loadOp = CLEAR
         const colorAttachment: c.VkRenderingAttachmentInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
             .imageView = self.context.swapchainImageViews[imageIndex],
@@ -221,19 +246,15 @@ pub const Engine = struct {
         };
         const renderingInfo: c.VkRenderingInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea = .{
-                .offset = .{ .x = 0, .y = 0 },
-                .extent = self.context.surfaceCapabilities.currentExtent,
-            },
+            .renderArea = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent },
             .layerCount = 1,
             .colorAttachmentCount = 1,
             .pColorAttachments = &colorAttachment,
         };
         c.vkCmdBeginRendering(cmd, &renderingInfo);
-        // draw calls go here later
+
         c.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, self.mainPipeline.?.pipelineHandle);
 
-        const extent = self.context.surfaceCapabilities.currentExtent;
         const viewport: c.VkViewport = .{
             .x = 0,
             .y = 0,
@@ -247,6 +268,10 @@ pub const Engine = struct {
         c.vkCmdSetScissor(cmd, 0, 1, &scissor);
 
         c.vkCmdDraw(cmd, 6, 1, 0, 0);
+
+        // ImGui draws on top, still inside the rendering scope
+        self.gui.render(cmd);
+
         c.vkCmdEndRendering(cmd);
 
         // COLOR_ATTACHMENT_OPTIMAL -> PRESENT_SRC_KHR
@@ -263,7 +288,7 @@ pub const Engine = struct {
 
         try check(c.vkEndCommandBuffer(cmd));
 
-        // 4. Submit: wait for the acquired image, signal render-finished + fence
+        // 6. Submit: wait for the acquired image, signal render-finished + fence
         const cmdInfo: c.VkCommandBufferSubmitInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
             .commandBuffer = cmd,
@@ -289,7 +314,7 @@ pub const Engine = struct {
         };
         try check(c.vkQueueSubmit2(queue, 1, &submitInfo, frame.renderFence));
 
-        // 5. Present once rendering is finished
+        // 7. Present. Also handled by hand so stale swapchains trigger a recreate.
         const presentInfo: c.VkPresentInfoKHR = .{
             .sType = c.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .waitSemaphoreCount = 1,
@@ -298,9 +323,19 @@ pub const Engine = struct {
             .pSwapchains = &self.context.swapchain,
             .pImageIndices = &imageIndex,
         };
-        try check(c.vkQueuePresentKHR(queue, &presentInfo));
+        const present = c.vkQueuePresentKHR(queue, &presentInfo);
 
         self.frameNumber += 1;
+
+        // 8. Recreate AFTER present, never between acquire and submit
+        if (present == c.VK_ERROR_OUT_OF_DATE_KHR or
+            present == c.VK_SUBOPTIMAL_KHR or
+            win.*.wasResized())
+        {
+            try self.recreateSwapchain();
+        } else if (present != c.VK_SUCCESS) {
+            return error.PresentFailed;
+        }
     }
 
     pub fn clean(self: *Engine) void {
@@ -322,6 +357,8 @@ pub const Engine = struct {
         for (self.context.frames) |*frame| {
             frame.clear(self.context.logicalDevice);
         }
+
+        self.gui.deinit();
 
         self.allocator.free(self.context.frames);
         self.allocator.free(self.context.swapchainImageViews);
@@ -462,6 +499,40 @@ pub const Engine = struct {
         std.debug.print("[*] Swapchain created\n", .{});
     }
 
+    fn destroySwapchain(self: *Engine) void {
+        const dev = self.context.logicalDevice.deviceHandler;
+
+        for (self.context.renderSemaphores) |sem| c.vkDestroySemaphore(dev, sem, null);
+        for (self.context.swapchainImageViews) |view| c.vkDestroyImageView(dev, view, null);
+
+        c.vkDestroySwapchainKHR(dev, self.context.swapchain, null);
+
+        self.allocator.free(self.context.renderSemaphores);
+        self.allocator.free(self.context.swapchainImageViews);
+        self.allocator.free(self.context.swapchainImages);
+    }
+
+    pub fn recreateSwapchain(self: *Engine) !void {
+        // Ask the surface directly: this is the source of truth, not WM_SIZE
+        var caps: c.VkSurfaceCapabilitiesKHR = .{};
+        try check(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+            self.context.physicalDevice.deviceHandler,
+            self.context.surface,
+            &caps,
+        ));
+
+        // Minimized (0x0): keep the old swapchain, try again next frame
+        if (caps.currentExtent.width == 0 or caps.currentExtent.height == 0) return;
+
+        _ = c.vkDeviceWaitIdle(self.context.logicalDevice.deviceHandler);
+
+        self.destroySwapchain();
+        try self.createSwapchain();
+        try self.createSwapchainImagesViews();
+
+        self.window.?.clearResized();
+    }
+
     fn createSwapchainImagesViews(self: *Engine) !void {
         // Get the swapchain images first
         var imageCount: u32 = 0;
@@ -513,5 +584,16 @@ pub const Engine = struct {
 
     fn createPipeline(self: *Engine) !void {
         self.mainPipeline = try Pipeline.init(self.context.logicalDevice.deviceHandler, c.VK_FORMAT_B8G8R8A8_SRGB, self.mainShader.?);
+    }
+
+    fn setupImgui(self: *Engine) !void {
+        try self.gui.init(.{
+            .hwnd = self.window.?.hwnd,
+            .instance = self.context.instance,
+            .physicalDevice = self.context.physicalDevice.deviceHandler,
+            .device = self.context.logicalDevice,
+            .imageCount = @intCast(self.context.swapchainImages.len),
+            .colorFormat = c.VK_FORMAT_B8G8R8A8_SRGB,
+        });
     }
 };
