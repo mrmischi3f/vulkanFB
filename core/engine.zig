@@ -7,6 +7,8 @@ const PhysicalDevices = @import("physicalDevice.zig").PhysicalDevices;
 const PhysicalDevice = @import("physicalDevice.zig").PhysicalDevice;
 const LogicalDevice = @import("logicalDevice.zig").LogicalDevice;
 const FrameData = @import("frame.zig").FrameData;
+const Shader = @import("shader.zig").Shader;
+const Pipeline = @import("pipeline.zig").Pipeline;
 const check = vkResult.check;
 
 // Validation layers are only enabled in Debug builds.
@@ -120,14 +122,18 @@ const VulkanContext = struct {
 
 pub const Engine = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
     window: ?*Window,
     context: VulkanContext,
     frameFlightCount: usize = 2,
     frameNumber: usize = 0,
+    mainShader: ?Shader,
+    mainPipeline: ?Pipeline,
 
-    pub fn create(alloc: std.mem.Allocator, window: *Window) Engine {
+    pub fn create(alloc: std.mem.Allocator, io: std.Io, window: *Window) Engine {
         return .{
             .allocator = alloc,
+            .io = io,
             .window = window,
             .context = .{
                 .appInfo = .{}, // zero-initialized: not optional, so it can't be null
@@ -144,6 +150,8 @@ pub const Engine = struct {
                 .frames = &.{},
                 .renderSemaphores = &.{},
             },
+            .mainShader = null,
+            .mainPipeline = null,
         };
     }
 
@@ -160,6 +168,8 @@ pub const Engine = struct {
         try self.createSwapchain();
         try self.createSwapchainImagesViews();
         try self.createFrames();
+        try self.createMainShader("zig-out/shaders/vertex.spv", "zig-out/shaders/fragment.spv");
+        try self.createPipeline();
     }
 
     pub fn render(self: *Engine) !void {
@@ -220,6 +230,22 @@ pub const Engine = struct {
         };
         c.vkCmdBeginRendering(cmd, &renderingInfo);
         // draw calls go here later
+        c.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, self.mainPipeline.?.pipelineHandle);
+
+        const extent = self.context.surfaceCapabilities.currentExtent;
+        const viewport: c.VkViewport = .{
+            .x = 0,
+            .y = 0,
+            .width = @floatFromInt(extent.width),
+            .height = @floatFromInt(extent.height),
+            .minDepth = 0,
+            .maxDepth = 1,
+        };
+        c.vkCmdSetViewport(cmd, 0, 1, &viewport);
+        const scissor: c.VkRect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent };
+        c.vkCmdSetScissor(cmd, 0, 1, &scissor);
+
+        c.vkCmdDraw(cmd, 6, 1, 0, 0);
         c.vkCmdEndRendering(cmd);
 
         // COLOR_ATTACHMENT_OPTIMAL -> PRESENT_SRC_KHR
@@ -299,6 +325,9 @@ pub const Engine = struct {
         self.allocator.free(self.context.frames);
         self.allocator.free(self.context.swapchainImageViews);
         self.allocator.free(self.context.swapchainImages);
+
+        self.mainShader.?.clean(self.context.logicalDevice);
+        self.mainPipeline.?.clean(self.context.logicalDevice.deviceHandler);
 
         c.vkDestroySwapchainKHR(self.context.logicalDevice.deviceHandler, self.context.swapchain, null);
         c.vmaDestroyAllocator(self.context.vmaAlloc);
@@ -472,5 +501,16 @@ pub const Engine = struct {
         for (self.context.renderSemaphores) |*sem| {
             try check(c.vkCreateSemaphore(self.context.logicalDevice.deviceHandler, &semaphoreInfo, null, sem));
         }
+    }
+
+    fn createMainShader(self: *Engine, vertexPath: []const u8, fragmentPath: []const u8) !void {
+        self.mainShader = try Shader.init(self.io, self.allocator, self.context.logicalDevice, &.{
+            .{ .path = vertexPath, .stage = c.VK_SHADER_STAGE_VERTEX_BIT },
+            .{ .path = fragmentPath, .stage = c.VK_SHADER_STAGE_FRAGMENT_BIT },
+        });
+    }
+
+    fn createPipeline(self: *Engine) !void {
+        self.mainPipeline = try Pipeline.init(self.context.logicalDevice.deviceHandler, c.VK_FORMAT_B8G8R8A8_SRGB, self.mainShader.?);
     }
 };
