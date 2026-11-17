@@ -10,12 +10,50 @@ const FrameData = @import("frame.zig").FrameData;
 const Shader = @import("shader.zig").Shader;
 const Pipeline = @import("pipeline.zig").Pipeline;
 const Gui = @import("debug.zig").Gui;
+const matrix = @import("../math/matrix.zig");
 const check = vkResult.check;
 
 // Validation layers are only enabled in Debug builds.
 const enableValidationLayers = builtin.mode == .debug;
 const validationLayers = [_][*:0]const u8{
     "VK_LAYER_KHRONOS_validation",
+};
+
+// One depth format shared by the depth image, the main pipeline and ImGui's pipeline.
+pub const depth_format: c.VkFormat = c.VK_FORMAT_D32_SFLOAT;
+
+// ---------------------------------------------------------------------------
+// Cube geometry
+// ---------------------------------------------------------------------------
+// Layout must match the vertex input state in pipeline.zig:
+//   location 0 = pos   (offset 0,  R32G32B32_SFLOAT)
+//   location 1 = color (offset 12, R32G32B32_SFLOAT)   stride = 24
+pub const Vertex = extern struct { pos: [3]f32, color: [3]f32 };
+
+pub const cube_vertices = [_]Vertex{
+    .{ .pos = .{ -1, -1, -1 }, .color = .{ 1, 0, 0 } }, // 0
+    .{ .pos = .{ 1, -1, -1 }, .color = .{ 0, 1, 0 } }, // 1
+    .{ .pos = .{ 1, 1, -1 }, .color = .{ 0, 0, 1 } }, // 2
+    .{ .pos = .{ -1, 1, -1 }, .color = .{ 1, 1, 0 } }, // 3
+    .{ .pos = .{ -1, -1, 1 }, .color = .{ 1, 0, 1 } }, // 4
+    .{ .pos = .{ 1, -1, 1 }, .color = .{ 0, 1, 1 } }, // 5
+    .{ .pos = .{ 1, 1, 1 }, .color = .{ 1, 1, 1 } }, // 6
+    .{ .pos = .{ -1, 1, 1 }, .color = .{ 0.3, 0.3, 0.3 } }, // 7
+};
+
+// Counter-clockwise seen from outside (right-handed, Y up)
+pub const cube_indices = [_]u16{
+    4, 5, 6, 4, 6, 7, // +z
+    1, 0, 3, 1, 3, 2, // -z
+    1, 2, 6, 1, 6, 5, // +x
+    4, 7, 3, 4, 3, 0, // -x
+    3, 7, 6, 3, 6, 2, // +y
+    0, 1, 5, 0, 5, 4, // -y
+};
+
+pub const Buffer = struct {
+    handle: c.VkBuffer,
+    alloc: c.VmaAllocation,
 };
 
 fn checkValidationLayerSupport(allocator: std.mem.Allocator) !bool {
@@ -77,6 +115,7 @@ fn transitionImage(
     srcAccess: c.VkAccessFlags2,
     dstStage: c.VkPipelineStageFlags2,
     dstAccess: c.VkAccessFlags2,
+    aspect: c.VkImageAspectFlags,
 ) void {
     const barrier: c.VkImageMemoryBarrier2 = .{
         .sType = c.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -90,7 +129,7 @@ fn transitionImage(
         .dstQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
         .image = image,
         .subresourceRange = .{
-            .aspectMask = c.VK_IMAGE_ASPECT_COLOR_BIT,
+            .aspectMask = aspect,
             .baseMipLevel = 0,
             .levelCount = 1,
             .baseArrayLayer = 0,
@@ -105,6 +144,21 @@ fn transitionImage(
     c.vkCmdPipelineBarrier2(cmd, &dependencyInfo);
 }
 
+const Frame = struct {
+    cmd: c.VkCommandBuffer,
+    imageIndex: u32,
+    slot: *FrameData,
+    target: RenderTarget,
+};
+
+const RenderTarget = struct {
+    colorImage: c.VkImage,
+    colorView: c.VkImageView,
+    depthImage: c.VkImage,
+    depthView: c.VkImageView,
+    extent: c.VkExtent2D,
+};
+
 const VulkanContext = struct {
     appInfo: c.VkApplicationInfo,
     instance: c.VkInstance,
@@ -117,6 +171,9 @@ const VulkanContext = struct {
     swapchain: c.VkSwapchainKHR,
     swapchainImages: []c.VkImage,
     swapchainImageViews: []c.VkImageView,
+    depthImage: c.VkImage,
+    depthAlloc: c.VmaAllocation,
+    depthView: c.VkImageView,
     frames: []FrameData,
     renderSemaphores: []c.VkSemaphore,
 };
@@ -130,6 +187,8 @@ pub const Engine = struct {
     frameNumber: usize = 0,
     mainShader: ?Shader,
     mainPipeline: ?Pipeline,
+    vertexBuffer: Buffer = undefined,
+    indexBuffer: Buffer = undefined,
     gui: Gui = .{},
 
     pub fn create(alloc: std.mem.Allocator, io: std.Io, window: *Window) Engine {
@@ -150,6 +209,9 @@ pub const Engine = struct {
                 .swapchain = null,
                 .swapchainImages = &.{},
                 .swapchainImageViews = &.{},
+                .depthImage = null,
+                .depthAlloc = null,
+                .depthView = null,
                 .frames = &.{},
                 .renderSemaphores = &.{},
             },
@@ -170,12 +232,17 @@ pub const Engine = struct {
         try self.createVMA();
         try self.createSwapchain();
         try self.createSwapchainImagesViews();
+        try self.createDepth();
         try self.createFrames();
+        try self.createCubeBuffers();
 
         try self.setupImgui();
 
         try self.createMainShader("zig-out/shaders/vertex.spv", "zig-out/shaders/fragment.spv");
         try self.createPipeline();
+
+        // The WM_SIZE sent while the window was being created is already satisfied
+        self.window.?.clearResized();
     }
 
     pub fn render(self: *Engine) !void {
@@ -211,9 +278,7 @@ pub const Engine = struct {
 
         // 4. ImGui: start the frame and build the UI
         self.gui.beginFrame();
-        c.ImGui_SetNextWindowPos(.{ .x = 20, .y = 20 }, c.ImGuiCond_FirstUseEver);
-        c.ImGui_SetNextWindowSize(.{ .x = 400, .y = 500 }, c.ImGuiCond_FirstUseEver);
-        c.ImGui_ShowDemoWindow(null);
+        self.gui.renderEngineWindow(self);
 
         // 5. Record the command buffer
         const cmd = frame.commandBuffer;
@@ -224,7 +289,7 @@ pub const Engine = struct {
         };
         try check(c.vkBeginCommandBuffer(cmd, &beginInfo));
 
-        // UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
+        // Color: UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
         transitionImage(
             cmd,
             image,
@@ -234,6 +299,24 @@ pub const Engine = struct {
             0,
             c.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             c.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            c.VK_IMAGE_ASPECT_COLOR_BIT,
+        );
+
+        // Depth: UNDEFINED -> DEPTH_ATTACHMENT_OPTIMAL.
+        // The non-zero src stage/access also makes this frame wait for the previous
+        // frame's depth writes, since one depth image is shared by both frames in flight.
+        const depthStages: c.VkPipelineStageFlags2 = c.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+            c.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        transitionImage(
+            cmd,
+            self.context.depthImage,
+            c.VK_IMAGE_LAYOUT_UNDEFINED,
+            c.VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            depthStages,
+            c.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            depthStages,
+            c.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | c.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+            c.VK_IMAGE_ASPECT_DEPTH_BIT,
         );
 
         const colorAttachment: c.VkRenderingAttachmentInfo = .{
@@ -244,17 +327,29 @@ pub const Engine = struct {
             .storeOp = c.VK_ATTACHMENT_STORE_OP_STORE,
             .clearValue = .{ .color = .{ .float32 = .{ 0.0, 0.0, 0.0, 1.0 } } },
         };
+
+        const depthAttachment: c.VkRenderingAttachmentInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView = self.context.depthView,
+            .imageLayout = c.VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = c.VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .clearValue = .{ .depthStencil = .{ .depth = 1.0, .stencil = 0 } },
+        };
+
         const renderingInfo: c.VkRenderingInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_RENDERING_INFO,
             .renderArea = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent },
             .layerCount = 1,
             .colorAttachmentCount = 1,
             .pColorAttachments = &colorAttachment,
+            .pDepthAttachment = &depthAttachment,
         };
         c.vkCmdBeginRendering(cmd, &renderingInfo);
 
         c.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, self.mainPipeline.?.pipelineHandle);
 
+        // Viewport and scissor are dynamic state: they must be set once per command buffer
         const viewport: c.VkViewport = .{
             .x = 0,
             .y = 0,
@@ -267,7 +362,21 @@ pub const Engine = struct {
         const scissor: c.VkRect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent };
         c.vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-        c.vkCmdDraw(cmd, 6, 1, 0, 0);
+        // Cube
+        const t: f32 = @as(f32, @floatFromInt(self.frameNumber)) * 0.01;
+        const aspect = @as(f32, @floatFromInt(extent.width)) / @as(f32, @floatFromInt(extent.height));
+
+        const model = matrix.mul(matrix.rotY(t), matrix.rotX(t * 0.5));
+        const view = matrix.translate(0, 0, -5);
+        const proj = matrix.perspective(std.math.degreesToRadians(60.0), aspect, 0.1, 100.0);
+        const mvp = matrix.mul(proj, matrix.mul(view, model));
+
+        c.vkCmdPushConstants(cmd, self.mainPipeline.?.layout, c.VK_SHADER_STAGE_VERTEX_BIT, 0, 64, &mvp);
+
+        const offset: c.VkDeviceSize = 0;
+        c.vkCmdBindVertexBuffers(cmd, 0, 1, &self.vertexBuffer.handle, &offset);
+        c.vkCmdBindIndexBuffer(cmd, self.indexBuffer.handle, 0, c.VK_INDEX_TYPE_UINT16);
+        c.vkCmdDrawIndexed(cmd, cube_indices.len, 1, 0, 0, 0);
 
         // ImGui draws on top, still inside the rendering scope
         self.gui.render(cmd);
@@ -284,6 +393,7 @@ pub const Engine = struct {
             c.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
             c.VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
             0,
+            c.VK_IMAGE_ASPECT_COLOR_BIT,
         );
 
         try check(c.vkEndCommandBuffer(cmd));
@@ -341,36 +451,34 @@ pub const Engine = struct {
     pub fn clean(self: *Engine) void {
         _ = c.vkDeviceWaitIdle(self.context.logicalDevice.deviceHandler);
 
+        self.gui.deinit();
+
+        for (self.context.frames) |*frame| {
+            frame.clear(self.context.logicalDevice);
+        }
+        self.allocator.free(self.context.frames);
+
+        self.mainShader.?.clean(self.context.logicalDevice);
+        self.mainPipeline.?.clean(self.context.logicalDevice.deviceHandler);
+
+        // Semaphores, image views, depth image, swapchain and their slices
+        self.destroySwapchain();
+
+        // Everything allocated through VMA must be freed before the allocator goes
+        c.vmaDestroyBuffer(self.context.vmaAlloc, self.vertexBuffer.handle, self.vertexBuffer.alloc);
+        c.vmaDestroyBuffer(self.context.vmaAlloc, self.indexBuffer.handle, self.indexBuffer.alloc);
+        c.vmaDestroyAllocator(self.context.vmaAlloc);
+
+        c.vkDestroyDevice(self.context.logicalDevice.deviceHandler, null);
+        c.vkDestroySurfaceKHR(self.context.instance, self.context.surface, null);
+
+        // Destroy the messenger last so teardown errors are still reported
         if (enableValidationLayers) {
             // Extension function: not exported by vulkan-1.lib, loaded at runtime.
             const destroyDebugUtilsMessenger: c.PFN_vkDestroyDebugUtilsMessengerEXT =
                 @ptrCast(c.vkGetInstanceProcAddr(self.context.instance, "vkDestroyDebugUtilsMessengerEXT"));
             if (destroyDebugUtilsMessenger) |destroy| destroy(self.context.instance, self.context.debugMessenger, null);
         }
-
-        for (self.context.renderSemaphores) |sem| c.vkDestroySemaphore(self.context.logicalDevice.deviceHandler, sem, null);
-        self.allocator.free(self.context.renderSemaphores);
-
-        for (self.context.swapchainImageViews) |imageView| {
-            c.vkDestroyImageView(self.context.logicalDevice.deviceHandler, imageView, null);
-        }
-        for (self.context.frames) |*frame| {
-            frame.clear(self.context.logicalDevice);
-        }
-
-        self.gui.deinit();
-
-        self.allocator.free(self.context.frames);
-        self.allocator.free(self.context.swapchainImageViews);
-        self.allocator.free(self.context.swapchainImages);
-
-        self.mainShader.?.clean(self.context.logicalDevice);
-        self.mainPipeline.?.clean(self.context.logicalDevice.deviceHandler);
-
-        c.vkDestroySwapchainKHR(self.context.logicalDevice.deviceHandler, self.context.swapchain, null);
-        c.vmaDestroyAllocator(self.context.vmaAlloc);
-        c.vkDestroyDevice(self.context.logicalDevice.deviceHandler, null);
-        c.vkDestroySurfaceKHR(self.context.instance, self.context.surface, null);
         c.vkDestroyInstance(self.context.instance, null);
     }
 
@@ -499,8 +607,11 @@ pub const Engine = struct {
         std.debug.print("[*] Swapchain created\n", .{});
     }
 
+    // Everything whose lifetime is tied to the swapchain extent
     fn destroySwapchain(self: *Engine) void {
         const dev = self.context.logicalDevice.deviceHandler;
+
+        self.destroyDepth();
 
         for (self.context.renderSemaphores) |sem| c.vkDestroySemaphore(dev, sem, null);
         for (self.context.swapchainImageViews) |view| c.vkDestroyImageView(dev, view, null);
@@ -529,6 +640,7 @@ pub const Engine = struct {
         self.destroySwapchain();
         try self.createSwapchain();
         try self.createSwapchainImagesViews();
+        try self.createDepth(); // must match the new extent
 
         self.window.?.clearResized();
     }
@@ -539,7 +651,7 @@ pub const Engine = struct {
         try check(c.vkGetSwapchainImagesKHR(self.context.logicalDevice.deviceHandler, self.context.swapchain, &imageCount, null));
         self.context.swapchainImages = try self.allocator.alloc(c.VkImage, imageCount);
         try check(c.vkGetSwapchainImagesKHR(self.context.logicalDevice.deviceHandler, self.context.swapchain, &imageCount, self.context.swapchainImages.ptr));
-        // Create image views for each image??
+        // Create image views for each image
         self.context.swapchainImageViews = try self.allocator.alloc(c.VkImageView, self.context.swapchainImages.len);
         const componentsInfo: c.VkComponentMapping = .{
             .r = c.VK_COMPONENT_SWIZZLE_IDENTITY,
@@ -575,6 +687,85 @@ pub const Engine = struct {
         }
     }
 
+    // Depth buffer: one image shared by the frames in flight, sized to the swapchain.
+    // Needs surfaceCapabilities, so it must run after createSwapchain().
+    fn createDepth(self: *Engine) !void {
+        const extent = self.context.surfaceCapabilities.currentExtent;
+        const imageInfo: c.VkImageCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .imageType = c.VK_IMAGE_TYPE_2D,
+            .format = depth_format,
+            .extent = .{ .width = extent.width, .height = extent.height, .depth = 1 },
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = c.VK_SAMPLE_COUNT_1_BIT,
+            .tiling = c.VK_IMAGE_TILING_OPTIMAL,
+            .usage = c.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+            .initialLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
+        };
+        const allocInfo: c.VmaAllocationCreateInfo = .{
+            .usage = c.VMA_MEMORY_USAGE_AUTO,
+            .flags = c.VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
+            .priority = 1.0,
+        };
+        try check(c.vmaCreateImage(
+            self.context.vmaAlloc,
+            &imageInfo,
+            &allocInfo,
+            &self.context.depthImage,
+            &self.context.depthAlloc,
+            null,
+        ));
+
+        const viewInfo: c.VkImageViewCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .image = self.context.depthImage,
+            .viewType = c.VK_IMAGE_VIEW_TYPE_2D,
+            .format = depth_format,
+            .subresourceRange = .{
+                .aspectMask = c.VK_IMAGE_ASPECT_DEPTH_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+        };
+        try check(c.vkCreateImageView(self.context.logicalDevice.deviceHandler, &viewInfo, null, &self.context.depthView));
+        std.debug.print("[*] Depth buffer created\n", .{});
+    }
+
+    fn destroyDepth(self: *Engine) void {
+        c.vkDestroyImageView(self.context.logicalDevice.deviceHandler, self.context.depthView, null);
+        c.vmaDestroyImage(self.context.vmaAlloc, self.context.depthImage, self.context.depthAlloc);
+    }
+
+    // Host-visible, persistently mapped buffer filled once. Fine for a cube; the
+    // Uploader + GeometryPool replace this once there are real meshes.
+    fn createBuffer(self: *Engine, data: []const u8, usage: c.VkBufferUsageFlags) !Buffer {
+        const bufInfo: c.VkBufferCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = data.len,
+            .usage = usage,
+            .sharingMode = c.VK_SHARING_MODE_EXCLUSIVE,
+        };
+        const allocInfo: c.VmaAllocationCreateInfo = .{
+            .usage = c.VMA_MEMORY_USAGE_AUTO,
+            .flags = c.VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                c.VMA_ALLOCATION_CREATE_MAPPED_BIT,
+        };
+        var buf: Buffer = undefined;
+        var info: c.VmaAllocationInfo = undefined;
+        try check(c.vmaCreateBuffer(self.context.vmaAlloc, &bufInfo, &allocInfo, &buf.handle, &buf.alloc, &info));
+        @memcpy(@as([*]u8, @ptrCast(info.pMappedData))[0..data.len], data);
+        return buf;
+    }
+
+    fn createCubeBuffers(self: *Engine) !void {
+        self.vertexBuffer = try self.createBuffer(std.mem.sliceAsBytes(&cube_vertices), c.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        self.indexBuffer = try self.createBuffer(std.mem.sliceAsBytes(&cube_indices), c.VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+        std.debug.print("[*] Cube buffers created\n", .{});
+    }
+
     fn createMainShader(self: *Engine, vertexPath: []const u8, fragmentPath: []const u8) !void {
         self.mainShader = try Shader.init(self.io, self.allocator, self.context.logicalDevice, &.{
             .{ .path = vertexPath, .stage = c.VK_SHADER_STAGE_VERTEX_BIT },
@@ -583,7 +774,12 @@ pub const Engine = struct {
     }
 
     fn createPipeline(self: *Engine) !void {
-        self.mainPipeline = try Pipeline.init(self.context.logicalDevice.deviceHandler, c.VK_FORMAT_B8G8R8A8_SRGB, self.mainShader.?);
+        self.mainPipeline = try Pipeline.init(
+            self.context.logicalDevice.deviceHandler,
+            c.VK_FORMAT_B8G8R8A8_SRGB,
+            depth_format,
+            self.mainShader.?,
+        );
     }
 
     fn setupImgui(self: *Engine) !void {
@@ -594,6 +790,7 @@ pub const Engine = struct {
             .device = self.context.logicalDevice,
             .imageCount = @intCast(self.context.swapchainImages.len),
             .colorFormat = c.VK_FORMAT_B8G8R8A8_SRGB,
+            .depthFormat = depth_format,
         });
     }
 };

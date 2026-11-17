@@ -1,16 +1,9 @@
 #version 450
-layout(location = 0) out vec3 outColor;
-
-const vec2 positions[6] = vec2[](
-    vec2(-0.5, -0.5), vec2( 0.5, -0.5), vec2( 0.5,  0.5),
-    vec2(-0.5, -0.5), vec2( 0.5,  0.5), vec2(-0.5,  0.5)
-);
-const vec3 colors[6] = vec3[](
-    vec3(1,0,0), vec3(0,1,0), vec3(0,0,1),
-    vec3(1,0,0), vec3(0,0,1), vec3(1,1,0)
-);
-
+layout(location = 0) in vec3 inPos;
+layout(location = 1) in vec3 inColor;
+layout(push_constant) uniform PC { mat4 mvp; } pc;
+layout(location = 0) out vec3 vColor;
 void main() {
-    gl_Position = vec4(positions[gl_VertexIndex], 0.0, 1.0);
-    outColor = colors[gl_VertexIndex];
+    gl_Position = pc.mvp * vec4(inPos, 1.0);
+    vColor = inColor;
 }

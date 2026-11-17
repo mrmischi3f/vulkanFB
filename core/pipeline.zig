@@ -2,31 +2,48 @@ const std = @import("std");
 const c = @import("c");
 const check = @import("vkResult.zig").check;
 
+const Vertex = @import("vertex.zig").Vertex;
 const Shader = @import("shader.zig").Shader;
 
 pub const Pipeline = struct {
     pipelineHandle: c.VkPipeline,
     layout: c.VkPipelineLayout,
 
-    pub fn init(device: c.VkDevice, format: c.VkFormat, shader: Shader) !Pipeline {
+    pub fn init(device: c.VkDevice, colorFormat: c.VkFormat, depthFormat: c.VkFormat, shader: Shader) !Pipeline {
         var retPipeline = std.mem.zeroes(Pipeline);
         const stages = shader.getStages();
+
+        const binding: c.VkVertexInputBindingDescription = .{
+            .binding = 0,
+            .stride = @sizeOf(Vertex),
+            .inputRate = c.VK_VERTEX_INPUT_RATE_VERTEX,
+        };
+        const attrs = [_]c.VkVertexInputAttributeDescription{
+            .{ .location = 0, .binding = 0, .format = c.VK_FORMAT_R32G32B32_SFLOAT, .offset = @offsetOf(Vertex, "pos") },
+            .{ .location = 1, .binding = 0, .format = c.VK_FORMAT_R32G32B32_SFLOAT, .offset = @offsetOf(Vertex, "color") },
+        };
+
         const vertexInput: c.VkPipelineVertexInputStateCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            .vertexBindingDescriptionCount = 1,
+            .pVertexBindingDescriptions = &binding,
+            .vertexAttributeDescriptionCount = attrs.len,
+            .pVertexAttributeDescriptions = &attrs,
         };
+
         const inputAssembly: c.VkPipelineInputAssemblyStateCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
             .topology = c.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
             .primitiveRestartEnable = c.VK_FALSE,
         };
 
-        // const depthStencil: c.VkPipelineDepthStencilStateCreateInfo = .{
-        //     .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-        //     .depthTestEnable = 1,
-        //     .depthWriteEnable = 1,
-        //     .depthCompareOp = c.VK_COMPARE_OP_LESS,
-        //     .stencilTestEnable = 0,
-        // };
+        const depthStencil: c.VkPipelineDepthStencilStateCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            .depthTestEnable = 1,
+            .depthWriteEnable = 1,
+            .depthCompareOp = c.VK_COMPARE_OP_LESS,
+            .stencilTestEnable = 0,
+        };
 
         const viewportState: c.VkPipelineViewportStateCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
@@ -73,17 +90,22 @@ pub const Pipeline = struct {
             .pDynamicStates = &dynamicStates,
         };
 
+        const pcRange: c.VkPushConstantRange = .{ .stageFlags = c.VK_SHADER_STAGE_VERTEX_BIT, .offset = 0, .size = 64 };
+
         const layoutInfo: c.VkPipelineLayoutCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .pPushConstantRanges = &pcRange,
+            .pushConstantRangeCount = 1,
         };
         try check(c.vkCreatePipelineLayout(device, &layoutInfo, null, &retPipeline.layout));
         errdefer c.vkDestroyPipelineLayout(device, retPipeline.layout, null);
 
-        const colorFormats = [_]c.VkFormat{format};
+        const colorFormats = [_]c.VkFormat{colorFormat};
         const pipelineRenderingInfo: c.VkPipelineRenderingCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
             .colorAttachmentCount = 1,
             .pColorAttachmentFormats = &colorFormats,
+            .depthAttachmentFormat = depthFormat,
         };
 
         const pipelineCreateInfo: c.VkGraphicsPipelineCreateInfo = .{
@@ -96,7 +118,7 @@ pub const Pipeline = struct {
             .pViewportState = &viewportState,
             .pRasterizationState = &rasterizer,
             .pMultisampleState = &multisample,
-            //.pDepthStencilState = &depthStencil,
+            .pDepthStencilState = &depthStencil,
             .pColorBlendState = &colorBlend,
             .pDynamicState = &dynamicState,
             .layout = retPipeline.layout,

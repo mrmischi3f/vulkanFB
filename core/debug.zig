@@ -1,11 +1,13 @@
 const std = @import("std");
 const c = @import("c");
+const Engine = @import("engine.zig").Engine;
 const check = @import("vkResult.zig").check;
 const LogicalDevice = @import("logicalDevice.zig").LogicalDevice;
 
 // The Vulkan backend keeps a pointer to this and reads it later (it builds its pipeline lazily),
 // so it needs a fixed address. A file-level variable never moves, whatever happens to the Gui struct.
 var g_colorFormat: c.VkFormat = c.VK_FORMAT_UNDEFINED;
+var g_depthFormat: c.VkFormat = c.VK_FORMAT_UNDEFINED;
 
 pub const GuiInit = struct {
     hwnd: ?*anyopaque,
@@ -14,6 +16,7 @@ pub const GuiInit = struct {
     device: LogicalDevice,
     imageCount: u32,
     colorFormat: c.VkFormat,
+    depthFormat: c.VkFormat,
 };
 
 pub const Gui = struct {
@@ -23,6 +26,7 @@ pub const Gui = struct {
 
     pub fn init(self: *Gui, d: GuiInit) !void {
         g_colorFormat = d.colorFormat;
+        g_depthFormat = d.depthFormat;
         self.device = d.device.deviceHandler;
 
         const poolSizes = [_]c.VkDescriptorPoolSize{
@@ -47,6 +51,7 @@ pub const Gui = struct {
         rendering.sType = c.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR;
         rendering.colorAttachmentCount = 1;
         rendering.pColorAttachmentFormats = &g_colorFormat;
+        rendering.depthAttachmentFormat = g_depthFormat;
 
         var info = std.mem.zeroes(c.ImGui_ImplVulkan_InitInfo);
         info.ApiVersion = c.VK_API_VERSION_1_3;
@@ -71,6 +76,14 @@ pub const Gui = struct {
         c.cImGui_ImplVulkan_NewFrame();
         c.cImGui_ImplWin32_NewFrame();
         c.ImGui_NewFrame();
+    }
+
+    pub fn renderEngineWindow(self: *Gui, engine: *Engine) void {
+        _ = self;
+        _ = engine;
+        _ = c.ImGui_Begin("Engine:", null, 0);
+        c.ImGui_Text("Hello World!");
+        c.ImGui_End();
     }
 
     /// Call inside vkCmdBeginRendering / vkCmdEndRendering, after your own draws.
