@@ -44,11 +44,6 @@ pub const Engine = struct {
         const dt = self.frameTime();
         self.cameraController.update(&self.scene.camera, dt);
 
-        // Spin the cube: advance its rotation, so position/scale edits from the UI stay
-        const rotation = &self.scene.getObject(self.cube).transform.rotation;
-        rotation[0] = @mod(rotation[0] + 0.3 * dt, std.math.tau);
-        rotation[1] = @mod(rotation[1] + 0.6 * dt, std.math.tau);
-
         // UI is built between beginUi() and drawFrame()
         self.renderer.beginUi();
         self.debugUi.draw(&self.scene, &self.cameraController);
