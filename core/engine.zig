@@ -626,6 +626,7 @@ pub const Engine = struct {
     pub fn recreateSwapchain(self: *Engine) !void {
         // Ask the surface directly: this is the source of truth, not WM_SIZE
         var caps: c.VkSurfaceCapabilitiesKHR = .{};
+        if (self.context.surface == null) return;
         try check(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
             self.context.physicalDevice.deviceHandler,
             self.context.surface,

@@ -121,6 +121,7 @@ extern "user32" fn LoadCursorW(HINSTANCE, usize) callconv(.winapi) HANDLE;
 const IDC_ARROW: usize = 32512;
 
 const WM_DESTROY = 0x0002;
+const WM_CLOSE = 0x0010;
 const PM_REMOVE = 0x0001;
 
 const WS_OVERLAPPEDWINDOW = 0x00CF0000;
@@ -138,6 +139,13 @@ fn wndProc(
     if (cImGui_WndProcHandler(hwnd, msg, wparam, lparam) != 0) return 1;
 
     switch (msg) {
+        // Clicking X: only flag it. Letting DefWindowProc destroy the window here
+        // would kill the HWND while the Vulkan surface still uses it; main()
+        // destroys it via Window.close() after Engine.clean().
+        WM_CLOSE => {
+            g_should_close = true;
+            return 0;
+        },
         WM_DESTROY => {
             g_should_close = true;
             PostQuitMessage(0);

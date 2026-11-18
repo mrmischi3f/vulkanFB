@@ -15,8 +15,10 @@ pub fn main(init: std.process.Init) !void {
     try engine.initialize();
     errdefer engine.clean();
 
-    while (!window.shouldClose()) {
+    while (true) {
         window.pollEvents();
+        // Check right after the events: don't render a frame once close was requested
+        if (window.shouldClose()) break;
         try engine.render();
     }
 
