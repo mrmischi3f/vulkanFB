@@ -78,11 +78,16 @@ pub const Gui = struct {
         c.ImGui_NewFrame();
     }
 
-    pub fn renderEngineWindow(self: *Gui, scene: *const Scene) void {
+    pub fn renderEngineWindow(self: *Gui, scene: *Scene) void {
         _ = self;
         _ = c.ImGui_Begin("Engine:", null, 0);
         c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
-
+        if (c.ImGui_TreeNode("Camera")) {
+            _ = c.ImGui_DragFloat3Ex("Position", &scene.camera.position, 0.05, 0, 0, "%.2f", 0);
+            _ = c.ImGui_SliderAngle("Yaw", &scene.camera.yaw);
+            _ = c.ImGui_SliderAngleEx("Pitch", &scene.camera.pitch, -89, 89, "%.0f deg", 0);
+            c.ImGui_TreePop();
+        }
         c.ImGui_End();
     }
 

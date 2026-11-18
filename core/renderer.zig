@@ -220,7 +220,7 @@ pub const Renderer = struct {
         self.window.?.clearResized();
     }
 
-    pub fn drawFrame(self: *Renderer, scene: *const Scene) !void {
+    pub fn drawFrame(self: *Renderer, scene: *Scene) !void {
         const win = &self.window.?;
 
         // Minimized: skip the whole frame before touching fences or acquiring
@@ -343,7 +343,7 @@ pub const Renderer = struct {
         // Scene: one draw per object, MVP through push constants
         const aspect = @as(f32, @floatFromInt(extent.width)) / @as(f32, @floatFromInt(extent.height));
         const proj = matrix.perspective(scene.camera.fovY, aspect, scene.camera.near, scene.camera.far);
-        const viewProj = matrix.mul(proj, scene.camera.view);
+        const viewProj = matrix.mul(proj, scene.camera.viewMatrix());
 
         for (scene.objects.items, self.gpuMeshes.items) |object, *mesh| {
             const mvp = matrix.mul(viewProj, object.transform);

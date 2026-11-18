@@ -19,11 +19,39 @@ pub const Object = struct {
     transform: matrix.Mat4,
 };
 
+/// Right-handed, Y up. At yaw = pitch = 0 it looks down -Z.
+/// Positive yaw turns left, positive pitch looks up (both in radians).
 pub const Camera = struct {
-    view: matrix.Mat4 = matrix.translate(0, 0, -5),
+    position: [3]f32 = .{ 0, 0, 5 },
+    yaw: f32 = 0,
+    pitch: f32 = 0,
     fovY: f32 = std.math.degreesToRadians(60.0),
     near: f32 = 0.1,
     far: f32 = 100.0,
+
+    /// The camera is placed with translate(position) * rotY(yaw) * rotX(pitch);
+    /// the view matrix is the inverse of that.
+    pub fn viewMatrix(self: *const Camera) matrix.Mat4 {
+        const p = self.position;
+        return matrix.mul(
+            matrix.rotX(-self.pitch),
+            matrix.mul(matrix.rotY(-self.yaw), matrix.translate(-p[0], -p[1], -p[2])),
+        );
+    }
+
+    /// Unit vector the camera is looking along.
+    pub fn forward(self: *const Camera) [3]f32 {
+        return .{
+            -@sin(self.yaw) * @cos(self.pitch),
+            @sin(self.pitch),
+            -@cos(self.yaw) * @cos(self.pitch),
+        };
+    }
+
+    /// Unit vector to the camera's right, kept level with the ground.
+    pub fn right(self: *const Camera) [3]f32 {
+        return .{ @cos(self.yaw), 0, -@sin(self.yaw) };
+    }
 };
 
 pub const Scene = struct {
