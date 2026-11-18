@@ -52,3 +52,20 @@ pub fn rotX(a: f32) Mat4 {
     m[2][2] = @cos(a);
     return m;
 }
+
+pub fn rotZ(a: f32) Mat4 {
+    var m = identity();
+    m[0][0] = @cos(a);
+    m[0][1] = @sin(a);
+    m[1][0] = -@sin(a);
+    m[1][1] = @cos(a);
+    return m;
+}
+
+pub fn scale(x: f32, y: f32, z: f32) Mat4 {
+    var m = identity();
+    m[0][0] = x;
+    m[1][1] = y;
+    m[2][2] = z;
+    return m;
+}

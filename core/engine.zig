@@ -37,16 +37,17 @@ pub const Engine = struct {
         try self.renderer.initialize();
 
         // Geometry only goes into the scene; the renderer uploads it on the first frame
-        self.cube = try self.scene.addObject(&vertex.cube_vertices, &vertex.cube_indices, matrix.identity());
+        self.cube = try self.scene.addObject("Cube", &vertex.cube_vertices, &vertex.cube_indices, .{});
     }
 
     pub fn render(self: *Engine) !void {
         const dt = self.frameTime();
         self.cameraController.update(&self.scene.camera, dt);
 
-        // Spin the cube
-        const t: f32 = @as(f32, @floatFromInt(self.frameNumber)) * 0.01;
-        self.scene.getObject(self.cube).transform = matrix.mul(matrix.rotY(t), matrix.rotX(t * 0.5));
+        // Spin the cube: advance its rotation, so position/scale edits from the UI stay
+        const rotation = &self.scene.getObject(self.cube).transform.rotation;
+        rotation[0] = @mod(rotation[0] + 0.3 * dt, std.math.tau);
+        rotation[1] = @mod(rotation[1] + 0.6 * dt, std.math.tau);
 
         // UI is built between beginUi() and drawFrame()
         self.renderer.beginUi();

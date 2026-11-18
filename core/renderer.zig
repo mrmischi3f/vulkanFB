@@ -353,7 +353,7 @@ pub const Renderer = struct {
         const viewProj = matrix.mul(proj, scene.camera.viewMatrix());
 
         for (scene.objects.items, self.gpuMeshes.items) |object, *mesh| {
-            const mvp = matrix.mul(viewProj, object.transform);
+            const mvp = matrix.mul(viewProj, object.transform.toMatrix());
             c.vkCmdPushConstants(cmd, self.mainPipeline.?.layout, c.VK_SHADER_STAGE_VERTEX_BIT, 0, 64, &mvp);
 
             const offset: c.VkDeviceSize = 0;
