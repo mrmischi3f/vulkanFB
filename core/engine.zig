@@ -51,6 +51,8 @@ pub const Engine = struct {
     pub fn handleEvent(self: *Engine, event: Event) void {
         if (event == .key_down and event.key_down == .ESCAPE) {
             self.window.?.triggerClose();
+        } else if (event != .close) {
+            std.debug.print("Event: {any}\n", .{event});
         }
     }
 };
