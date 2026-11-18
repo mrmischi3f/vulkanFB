@@ -1,6 +1,5 @@
 const std = @import("std");
 const c = @import("c");
-const Scene = @import("scene.zig").Scene;
 const check = @import("vkResult.zig").check;
 const LogicalDevice = @import("logicalDevice.zig").LogicalDevice;
 
@@ -19,6 +18,8 @@ pub const GuiInit = struct {
     depthFormat: c.VkFormat,
 };
 
+/// The Vulkan + Win32 backend of ImGui, owned by the Renderer. Building the
+/// windows themselves happens in DebugUi (Engine side).
 pub const Gui = struct {
     pool: c.VkDescriptorPool = null,
     device: c.VkDevice = null,
@@ -70,25 +71,12 @@ pub const Gui = struct {
         self.ready = true;
     }
 
-    /// Start of frame. Build your UI with ImGui_* calls after this, before render().
+    /// Start of frame. Build your UI with ImGui_* calls after this, then render() or endFrame().
     pub fn beginFrame(self: *Gui) void {
         _ = self;
         c.cImGui_ImplVulkan_NewFrame();
         c.cImGui_ImplWin32_NewFrame();
         c.ImGui_NewFrame();
-    }
-
-    pub fn renderEngineWindow(self: *Gui, scene: *Scene) void {
-        _ = self;
-        _ = c.ImGui_Begin("Engine:", null, 0);
-        c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
-        if (c.ImGui_TreeNode("Camera")) {
-            _ = c.ImGui_DragFloat3Ex("Position", &scene.camera.position, 0.05, 0, 0, "%.2f", 0);
-            _ = c.ImGui_SliderAngle("Yaw", &scene.camera.yaw);
-            _ = c.ImGui_SliderAngleEx("Pitch", &scene.camera.pitch, -89, 89, "%.0f deg", 0);
-            c.ImGui_TreePop();
-        }
-        c.ImGui_End();
     }
 
     /// Call inside vkCmdBeginRendering / vkCmdEndRendering, after your own draws.
@@ -98,18 +86,11 @@ pub const Gui = struct {
         c.cImGui_ImplVulkan_RenderDrawData(c.ImGui_GetDrawData(), cmd);
     }
 
-    /// True while ImGui is using the keyboard (e.g. typing in a text field):
-    /// the app should ignore key presses then.
-    pub fn wantsKeyboard(self: *const Gui) bool {
-        if (!self.ready) return false;
-        return c.ImGui_GetIO().*.WantCaptureKeyboard;
-    }
-
-    /// True while the mouse is over an ImGui window or dragging one of its widgets:
-    /// the app should ignore mouse clicks then.
-    pub fn wantsMouse(self: *const Gui) bool {
-        if (!self.ready) return false;
-        return c.ImGui_GetIO().*.WantCaptureMouse;
+    /// Ends a frame that won't be drawn (skipped frame). Every beginFrame() needs
+    /// render() or endFrame() before the next one.
+    pub fn endFrame(self: *Gui) void {
+        _ = self;
+        c.ImGui_EndFrame();
     }
 
     /// Call after vkDeviceWaitIdle, before destroying the device.

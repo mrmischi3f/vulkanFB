@@ -220,8 +220,19 @@ pub const Renderer = struct {
         self.window.?.clearResized();
     }
 
-    pub fn drawFrame(self: *Renderer, scene: *Scene) !void {
+    /// Starts the ImGui frame. Build the UI after this, then call drawFrame().
+    pub fn beginUi(self: *Renderer) void {
+        self.gui.beginFrame();
+    }
+
+    /// Draws the scene and the UI built since beginUi().
+    pub fn drawFrame(self: *Renderer, scene: *const Scene) !void {
         const win = &self.window.?;
+
+        // beginUi() already started an ImGui frame. If this frame isn't drawn
+        // (minimized, swapchain out of date, an error) it must still be ended.
+        var uiRendered = false;
+        defer if (!uiRendered) self.gui.endFrame();
 
         // Minimized: skip the whole frame before touching fences or acquiring
         if (win.*.isMinimized()) return;
@@ -253,10 +264,6 @@ pub const Renderer = struct {
         const image = self.context.swapchainImages[imageIndex];
         const renderSemaphore = &self.context.renderSemaphores[imageIndex];
         const extent = self.context.surfaceCapabilities.currentExtent;
-
-        // 4. ImGui: start the frame and build the UI
-        self.gui.beginFrame();
-        self.gui.renderEngineWindow(scene);
 
         // 5. Record the command buffer
         const cmd = frame.commandBuffer;
@@ -357,6 +364,7 @@ pub const Renderer = struct {
 
         // ImGui draws on top, still inside the rendering scope
         self.gui.render(cmd);
+        uiRendered = true;
 
         c.vkCmdEndRendering(cmd);
 
