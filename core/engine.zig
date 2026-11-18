@@ -2,6 +2,7 @@ const std = @import("std");
 const Window = @import("../window.zig").Window;
 const Renderer = @import("renderer.zig").Renderer;
 const Event = @import("events/event.zig").Event;
+const CameraController = @import("cameraController.zig").CameraController;
 const scene_ = @import("scene.zig");
 const Scene = scene_.Scene;
 const ObjectId = scene_.ObjectId;
@@ -11,15 +12,19 @@ const matrix = @import("../math/matrix.zig");
 /// Owns the Renderer (all Vulkan) and the Scene (all geometry) and drives them each frame.
 pub const Engine = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
     renderer: Renderer,
     scene: Scene,
     frameNumber: usize = 0,
     cube: ObjectId = 0,
     window: ?*Window,
+    cameraController: CameraController = .{},
+    lastFrameTime: ?std.Io.Timestamp = null,
 
     pub fn create(alloc: std.mem.Allocator, io: std.Io, window: *Window) Engine {
         return .{
             .allocator = alloc,
+            .io = io,
             .renderer = Renderer.create(alloc, io, window),
             .scene = Scene.init(alloc),
             .window = window,
@@ -34,6 +39,9 @@ pub const Engine = struct {
     }
 
     pub fn render(self: *Engine) !void {
+        const dt = self.frameTime();
+        self.cameraController.update(&self.scene.camera, dt);
+
         // Spin the cube
         const t: f32 = @as(f32, @floatFromInt(self.frameNumber)) * 0.01;
         self.scene.getObject(self.cube).transform = matrix.mul(matrix.rotY(t), matrix.rotX(t * 0.5));
@@ -48,11 +56,37 @@ pub const Engine = struct {
         self.scene.deinit();
     }
 
+    /// Passes the event down a chain of handlers, in priority order. Each one
+    /// returns true when it used the event, which stops it going any further.
     pub fn handleEvent(self: *Engine, event: Event) void {
+        // 1. ImGui: while it's using the keyboard (typing in a field), key presses are
+        //    its own. Key-ups still go through so nothing below gets a stuck key.
+        if (event == .key_down and self.renderer.gui.wantsKeyboard()) return;
+        // Same for clicks over ImGui windows. Moves and button-ups still go through.
+        if ((event == .left_button_down or event == .right_button_down) and self.renderer.gui.wantsMouse()) return;
+
+        // 2. Engine-wide shortcuts
         if (event == .key_down and event.key_down == .ESCAPE) {
             self.window.?.triggerClose();
-        } else if (event != .close) {
+            return;
+        }
+
+        // 3. Camera
+        if (self.cameraController.handleEvent(event)) return;
+
+        // Nobody used it (mouse moves are too frequent to log)
+        if (event != .close and event != .mouse_move) {
             std.debug.print("Event: {any}\n", .{event});
         }
+    }
+
+    /// Seconds since the previous frame. 0 on the first frame, and capped so a long
+    /// stall (window dragged, breakpoint hit) doesn't teleport the camera.
+    fn frameTime(self: *Engine) f32 {
+        const now = std.Io.Timestamp.now(self.io, .awake);
+        defer self.lastFrameTime = now;
+        const last = self.lastFrameTime orelse return 0;
+        const ns: f32 = @floatFromInt(last.durationTo(now).toNanoseconds());
+        return @min(ns / std.time.ns_per_s, 0.1);
     }
 };

@@ -98,6 +98,20 @@ pub const Gui = struct {
         c.cImGui_ImplVulkan_RenderDrawData(c.ImGui_GetDrawData(), cmd);
     }
 
+    /// True while ImGui is using the keyboard (e.g. typing in a text field):
+    /// the app should ignore key presses then.
+    pub fn wantsKeyboard(self: *const Gui) bool {
+        if (!self.ready) return false;
+        return c.ImGui_GetIO().*.WantCaptureKeyboard;
+    }
+
+    /// True while the mouse is over an ImGui window or dragging one of its widgets:
+    /// the app should ignore mouse clicks then.
+    pub fn wantsMouse(self: *const Gui) bool {
+        if (!self.ready) return false;
+        return c.ImGui_GetIO().*.WantCaptureMouse;
+    }
+
     /// Call after vkDeviceWaitIdle, before destroying the device.
     pub fn deinit(self: *Gui) void {
         if (!self.ready) return;

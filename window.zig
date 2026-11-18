@@ -117,12 +117,18 @@ extern "user32" fn DestroyWindow(
     HWND,
 ) callconv(.winapi) void;
 
+extern "user32" fn SetCapture(HWND) callconv(.winapi) HWND;
+extern "user32" fn ReleaseCapture() callconv(.winapi) i32;
+
 extern "user32" fn LoadCursorW(HINSTANCE, usize) callconv(.winapi) HANDLE;
 
 const IDC_ARROW: usize = 32512;
 
 const WM_DESTROY = 0x0002;
 const WM_CLOSE = 0x0010;
+const WM_KILLFOCUS = 0x0008;
+const WM_RBUTTONDOWN = 0x0204;
+const WM_RBUTTONUP = 0x0205;
 const PM_REMOVE = 0x0001;
 
 const WS_OVERLAPPEDWINDOW = 0x00CF0000;
@@ -130,6 +136,9 @@ const CW_USEDEFAULT: i32 = @bitCast(@as(u32, 0x80000000));
 const SW_SHOWDEFAULT = 10;
 
 var g_should_close = false;
+// WM_KILLFOCUS is sent straight to wndProc, never through the message queue,
+// so pollEvents() can't see it: wndProc flags it and pollEvents() turns it into an event.
+var g_focus_lost = false;
 
 fn wndProc(
     hwnd: HWND,
@@ -151,6 +160,20 @@ fn wndProc(
             g_should_close = true;
             PostQuitMessage(0);
             return 0;
+        },
+        // Capture the mouse while the right button is held (mouse look): we keep
+        // getting WM_MOUSEMOVE outside the window, and the WM_RBUTTONUP too.
+        WM_RBUTTONDOWN => {
+            _ = SetCapture(hwnd);
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        },
+        WM_RBUTTONUP => {
+            _ = ReleaseCapture();
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        },
+        WM_KILLFOCUS => {
+            g_focus_lost = true;
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         },
         WM_SIZE => {
             const l: usize = @bitCast(lparam);
@@ -262,6 +285,10 @@ pub const Window = struct {
             if (event.emitEvent(&msg)) |ev| {
                 try self.events.append(self.allocator, ev);
             }
+        }
+        if (g_focus_lost) {
+            g_focus_lost = false;
+            try self.events.append(self.allocator, .focus_lost);
         }
         return self.events.items;
     }
