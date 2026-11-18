@@ -1,6 +1,6 @@
 const std = @import("std");
 const c = @import("c");
-const Engine = @import("engine.zig").Engine;
+const Scene = @import("scene.zig").Scene;
 const check = @import("vkResult.zig").check;
 const LogicalDevice = @import("logicalDevice.zig").LogicalDevice;
 
@@ -78,11 +78,11 @@ pub const Gui = struct {
         c.ImGui_NewFrame();
     }
 
-    pub fn renderEngineWindow(self: *Gui, engine: *Engine) void {
+    pub fn renderEngineWindow(self: *Gui, scene: *const Scene) void {
         _ = self;
-        _ = engine;
         _ = c.ImGui_Begin("Engine:", null, 0);
-        c.ImGui_Text("Hello World!");
+        c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
+
         c.ImGui_End();
     }
 
