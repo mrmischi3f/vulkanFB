@@ -1,5 +1,6 @@
 const std = @import("std");
 const c = @import("c");
+const event = @import("core/events/event.zig");
 
 const HWND = ?*anyopaque;
 const HINSTANCE = ?*anyopaque;
@@ -35,7 +36,7 @@ const POINT = extern struct {
     y: i32,
 };
 
-const MSG = extern struct {
+pub const MSG = extern struct {
     hwnd: HWND,
     message: u32,
     wParam: WPARAM,
@@ -170,6 +171,8 @@ pub const Window = struct {
     instance: HINSTANCE,
 
     hwnd: HWND = null,
+    // Events from the last pollEvents(); reused every frame
+    events: std.ArrayList(event.Event) = .empty,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -238,10 +241,12 @@ pub const Window = struct {
         );
     }
 
+    /// Every event since the last call, in order. Empty if nothing happened.
+    /// The slice is only valid until the next pollEvents().
     pub fn pollEvents(
         self: *Window,
-    ) void {
-        _ = self;
+    ) ![]const event.Event {
+        self.events.clearRetainingCapacity();
 
         var msg: MSG = undefined;
 
@@ -254,7 +259,11 @@ pub const Window = struct {
         ) != 0) {
             _ = TranslateMessage(&msg);
             _ = DispatchMessageW(&msg);
+            if (event.emitEvent(&msg)) |ev| {
+                try self.events.append(self.allocator, ev);
+            }
         }
+        return self.events.items;
     }
 
     pub fn shouldClose(
@@ -264,7 +273,13 @@ pub const Window = struct {
         return g_should_close;
     }
 
+    pub fn triggerClose(self: Window) void {
+        _ = self;
+        g_should_close = true;
+    }
+
     pub fn close(self: *Window) void {
+        self.events.deinit(self.allocator);
         DestroyWindow(self.hwnd);
     }
 

@@ -158,8 +158,8 @@ const VulkanContext = struct {
 pub const Renderer = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
-    window: ?*Window,
     context: VulkanContext,
+    window: ?*Window,
     frameFlightCount: usize = 2,
     frameNumber: usize = 0,
     mainShader: ?Shader,

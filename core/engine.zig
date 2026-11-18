@@ -1,6 +1,7 @@
 const std = @import("std");
 const Window = @import("../window.zig").Window;
 const Renderer = @import("renderer.zig").Renderer;
+const Event = @import("events/event.zig").Event;
 const scene_ = @import("scene.zig");
 const Scene = scene_.Scene;
 const ObjectId = scene_.ObjectId;
@@ -14,12 +15,14 @@ pub const Engine = struct {
     scene: Scene,
     frameNumber: usize = 0,
     cube: ObjectId = 0,
+    window: ?*Window,
 
     pub fn create(alloc: std.mem.Allocator, io: std.Io, window: *Window) Engine {
         return .{
             .allocator = alloc,
             .renderer = Renderer.create(alloc, io, window),
             .scene = Scene.init(alloc),
+            .window = window,
         };
     }
 
@@ -43,5 +46,11 @@ pub const Engine = struct {
         // Renderer first: it waits for the GPU and frees the GPU copies of the meshes
         self.renderer.clean();
         self.scene.deinit();
+    }
+
+    pub fn handleEvent(self: *Engine, event: Event) void {
+        if (event == .key_down and event.key_down == .ESCAPE) {
+            self.window.?.triggerClose();
+        }
     }
 };
