@@ -9,6 +9,37 @@ const CameraController = @import("cameraController.zig").CameraController;
 /// ImGui lives in the Renderer (debug.zig).
 /// Frame order: Renderer.beginUi() -> DebugUi.draw() -> Renderer.drawFrame().
 pub const DebugUi = struct {
+    // Recent frame times in ms, a ring buffer for the graph
+    frameTimes: [120]f32 = @splat(0),
+    frameTimeIndex: usize = 0,
+
+    fn showPerformance(self: *DebugUi, dt: f32) void {
+        self.frameTimes[self.frameTimeIndex] = dt * 1000.0;
+        self.frameTimeIndex = (self.frameTimeIndex + 1) % self.frameTimes.len;
+
+        // ImGui's own estimate: a rolling average over the last 60 frames
+        const fps = c.ImGui_GetIO().*.Framerate;
+        c.ImGui_Text("%.1f FPS (%.2f ms/frame)", @as(f64, fps), @as(f64, 1000.0 / fps));
+
+        // A single slow frame is a visible hitch even when the average looks fine
+        var worst: f32 = 0;
+        for (self.frameTimes) |ms| worst = @max(worst, ms);
+        var overlay: [32]u8 = undefined;
+        const text = std.mem.printSentinel(&overlay, "worst {d:.2} ms", .{worst}, 0) catch "";
+        // Scale 0-50 ms: a 60 Hz frame sits a third of the way up, a missed refresh at two thirds
+        c.ImGui_PlotLinesEx(
+            "##frameTimes",
+            &self.frameTimes,
+            self.frameTimes.len,
+            @intCast(self.frameTimeIndex), // oldest sample first
+            text.ptr,
+            0,
+            50,
+            .{ .x = 0, .y = 60 },
+            @sizeOf(f32),
+        );
+    }
+
     fn showObjectProps(self: *DebugUi, obj: *Object) void {
         _ = self;
         if (c.ImGui_TreeNode(obj.name.ptr)) {
@@ -43,8 +74,10 @@ pub const DebugUi = struct {
         return c.ImGui_GetIO().*.WantCaptureMouse;
     }
 
-    pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController) void {
+    /// dt: seconds since the previous frame
+    pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController, dt: f32) void {
         _ = c.ImGui_Begin("Engine:", null, 0);
+        self.showPerformance(dt);
         if (c.ImGui_TreeNode("Objects")) {
             c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
             for (scene.objects.items, 0..) |*object, i| {
