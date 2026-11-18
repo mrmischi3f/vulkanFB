@@ -573,10 +573,14 @@ pub const Renderer = struct {
         try check(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(self.context.physicalDevice.deviceHandler, self.context.surface, &surfaceCapabilities));
         self.context.surfaceCapabilities = surfaceCapabilities;
         const imageFormat: c.VkFormat = c.VK_FORMAT_B8G8R8A8_SRGB;
+        // One image more than the minimum: with only 2 and FIFO, frames can fall into
+        // alternating fast/slow presents (visible judder). maxImageCount 0 = no limit.
+        var imageCount = surfaceCapabilities.minImageCount + 1;
+        if (surfaceCapabilities.maxImageCount != 0) imageCount = @min(imageCount, surfaceCapabilities.maxImageCount);
         const swapchainCreateInfo: c.VkSwapchainCreateInfoKHR = .{
             .sType = c.VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             .surface = self.context.surface,
-            .minImageCount = surfaceCapabilities.minImageCount,
+            .minImageCount = imageCount,
             .imageFormat = imageFormat,
             .imageColorSpace = c.VK_COLORSPACE_SRGB_NONLINEAR_KHR,
             .imageExtent = surfaceCapabilities.currentExtent,
