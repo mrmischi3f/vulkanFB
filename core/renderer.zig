@@ -351,7 +351,7 @@ pub const Renderer = struct {
 
             const offset: c.VkDeviceSize = 0;
             c.vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer.handle, &offset);
-            c.vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.handle, 0, c.VK_INDEX_TYPE_UINT16);
+            c.vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.handle, 0, c.VK_INDEX_TYPE_UINT32);
             c.vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
         }
 

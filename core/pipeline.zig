@@ -20,7 +20,8 @@ pub const Pipeline = struct {
         };
         const attrs = [_]c.VkVertexInputAttributeDescription{
             .{ .location = 0, .binding = 0, .format = c.VK_FORMAT_R32G32B32_SFLOAT, .offset = @offsetOf(Vertex, "pos") },
-            .{ .location = 1, .binding = 0, .format = c.VK_FORMAT_R32G32B32_SFLOAT, .offset = @offsetOf(Vertex, "color") },
+            .{ .location = 1, .binding = 0, .format = c.VK_FORMAT_R32G32B32_SFLOAT, .offset = @offsetOf(Vertex, "normal") },
+            .{ .location = 2, .binding = 0, .format = c.VK_FORMAT_R32G32_SFLOAT, .offset = @offsetOf(Vertex, "uv") },
         };
 
         const vertexInput: c.VkPipelineVertexInputStateCreateInfo = .{

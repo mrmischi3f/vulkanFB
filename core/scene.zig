@@ -8,9 +8,15 @@ const Vertex = @import("vertex.zig").Vertex;
 pub const ObjectId = usize;
 
 /// CPU-side geometry, owned by the object it belongs to.
+/// Both slices must be allocated with the scene's allocator.
 pub const Mesh = struct {
     vertices: []Vertex,
-    indices: []u16,
+    indices: []u32,
+
+    pub fn deinit(self: Mesh, allocator: std.mem.Allocator) void {
+        allocator.free(self.vertices);
+        allocator.free(self.indices);
+    }
 };
 
 /// One thing to draw: its geometry and where it is.
@@ -64,24 +70,26 @@ pub const Scene = struct {
     }
 
     pub fn deinit(self: *Scene) void {
-        for (self.objects.items) |object| {
-            self.allocator.free(object.mesh.vertices);
-            self.allocator.free(object.mesh.indices);
-        }
+        for (self.objects.items) |object| object.mesh.deinit(self.allocator);
         self.objects.deinit(self.allocator);
     }
 
     /// Copies the geometry, so the caller's slices don't need to outlive the scene.
-    pub fn addObject(self: *Scene, vertices: []const Vertex, indices: []const u16, transform: matrix.Mat4) !ObjectId {
+    pub fn constructObject(self: *Scene, vertices: []const Vertex, indices: []const u32, transform: matrix.Mat4) !ObjectId {
         const ownedVertices = try self.allocator.dupe(Vertex, vertices);
         errdefer self.allocator.free(ownedVertices);
-        const ownedIndices = try self.allocator.dupe(u16, indices);
+        const ownedIndices = try self.allocator.dupe(u32, indices);
         errdefer self.allocator.free(ownedIndices);
 
-        try self.objects.append(self.allocator, .{
+        return self.addObject(.{
             .mesh = .{ .vertices = ownedVertices, .indices = ownedIndices },
             .transform = transform,
         });
+    }
+
+    /// Takes ownership of obj.mesh (it must come from self.allocator).
+    pub fn addObject(self: *Scene, obj: Object) !ObjectId {
+        try self.objects.append(self.allocator, obj);
         return self.objects.items.len - 1;
     }
 
