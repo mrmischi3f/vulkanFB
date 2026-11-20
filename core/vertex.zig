@@ -19,7 +19,7 @@ pub const cube_vertices = [_]Vertex{
 };
 
 // Counter-clockwise seen from outside (right-handed, Y up)
-pub const cube_indices = [_]u16{
+pub const cube_indices = [_]u32{
     4, 5, 6, 4, 6, 7, // +z
     1, 0, 3, 1, 3, 2, // -z
     1, 2, 6, 1, 6, 5, // +x
