@@ -36,10 +36,10 @@ pub const Engine = struct {
         try self.renderer.initialize();
 
         // Geometry only goes into the scene; the renderer uploads it on the first frame
-        //self.cube = try self.scene.constructObject(&vertex.cube_vertices, &vertex.cube_indices, matrix.identity());
+        //self.cube = try self.scene.constructObject(&vertex.cube_vertices, &vertex.cube_indices);
         const mesh = try modelLoader.loadModel(self.allocator, "models/duck/Duck.gltf");
         errdefer mesh.deinit(self.allocator); // in case addObject fails
-        _ = try self.scene.addObject(.{ .mesh = mesh, .transform = matrix.identity() });
+        _ = try self.scene.addObject(.{ .mesh = mesh, .transform = .default });
     }
 
     pub fn render(self: *Engine) !void {
@@ -47,8 +47,8 @@ pub const Engine = struct {
         self.cameraController.update(&self.scene.camera, dt);
 
         // Spin the cube
-        const t: f32 = @as(f32, @floatFromInt(self.frameNumber)) * 0.01;
-        self.scene.getObject(self.cube).transform = matrix.mul(matrix.rotY(t), matrix.rotX(t * 0.5));
+        // const t: f32 = @as(f32, @floatFromInt(self.frameNumber)) * 0.01;
+        // self.scene.getObject(self.cube).transform = matrix.mul(matrix.rotY(t), matrix.rotX(t * 0.5));
 
         try self.renderer.drawFrame(&self.scene);
         self.frameNumber += 1;

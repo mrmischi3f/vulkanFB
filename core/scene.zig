@@ -1,6 +1,7 @@
 const std = @import("std");
 const matrix = @import("../math/matrix.zig");
 const Vertex = @import("vertex.zig").Vertex;
+const Vec3 = @import("../math/vector.zig").Vec3;
 
 // The scene is plain data: no Vulkan in here. The Renderer reads it every frame
 // and uploads the mesh of any object it hasn't seen yet.
@@ -19,10 +20,32 @@ pub const Mesh = struct {
     }
 };
 
+pub const Transform = struct {
+    position: Vec3 = .zero,
+    rotation: Vec3 = .zero,
+    scale: Vec3 = .one,
+
+    pub const default: Transform = .{
+        .position = .zero,
+        .rotation = .zero,
+        .scale = .one,
+    };
+
+    pub fn toMatrix(self: Transform) matrix.Mat4 {
+        const t = matrix.translate(self.position.x, self.position.y, self.position.z);
+        const r = matrix.mul(
+            matrix.rotY(self.rotation.y),
+            matrix.mul(matrix.rotX(self.rotation.x), matrix.rotZ(self.rotation.z)),
+        );
+        const s = matrix.scale(self.scale.x, self.scale.y, self.scale.z);
+        return matrix.mul(t, matrix.mul(r, s));
+    }
+};
+
 /// One thing to draw: its geometry and where it is.
 pub const Object = struct {
     mesh: Mesh,
-    transform: matrix.Mat4,
+    transform: Transform,
 };
 
 /// Right-handed, Y up. At yaw = pitch = 0 it looks down -Z.
@@ -75,7 +98,7 @@ pub const Scene = struct {
     }
 
     /// Copies the geometry, so the caller's slices don't need to outlive the scene.
-    pub fn constructObject(self: *Scene, vertices: []const Vertex, indices: []const u32, transform: matrix.Mat4) !ObjectId {
+    pub fn constructObject(self: *Scene, vertices: []const Vertex, indices: []const u32) !ObjectId {
         const ownedVertices = try self.allocator.dupe(Vertex, vertices);
         errdefer self.allocator.free(ownedVertices);
         const ownedIndices = try self.allocator.dupe(u32, indices);
@@ -83,7 +106,7 @@ pub const Scene = struct {
 
         return self.addObject(.{
             .mesh = .{ .vertices = ownedVertices, .indices = ownedIndices },
-            .transform = transform,
+            .transform = .default,
         });
     }
 
