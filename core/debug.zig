@@ -82,6 +82,14 @@ pub const Gui = struct {
         _ = self;
         _ = c.ImGui_Begin("Engine:", null, 0);
         c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
+        if (c.ImGui_TreeNode("Objects")) {
+            for (scene.objects.items) |*object| {
+                _ = c.ImGui_DragFloat3Ex("Position", &object.transform.position.x, 0.05, 0, 0, "%.2f", 0);
+                _ = c.ImGui_DragFloat3Ex("Rotation", &object.transform.rotation.x, 0.05, 0, 0, "%.2f", 0);
+                _ = c.ImGui_DragFloat3Ex("Scale", &object.transform.scale.x, 0.05, 0, 0, "%.2f", 0);
+            }
+            c.ImGui_TreePop();
+        }
         if (c.ImGui_TreeNode("Camera")) {
             _ = c.ImGui_DragFloat3Ex("Position", &scene.camera.position, 0.05, 0, 0, "%.2f", 0);
             _ = c.ImGui_SliderAngle("Yaw", &scene.camera.yaw);
