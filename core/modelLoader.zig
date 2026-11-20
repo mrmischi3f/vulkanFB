@@ -96,6 +96,16 @@ const Builder = struct {
             // Bare meshes with no nodes at all
             for (span(data.meshes, data.meshes_count)) |*mesh| try self.addMesh(mesh, matrix.identity());
         }
+        if (data.materials_count > 0) {
+            for (span(data.materials, data.materials_count)) |*material| {
+                std.debug.print("Material {any}\n", .{material.pbr_metallic_roughness.base_color_texture.texture});
+            }
+        }
+        if (data.textures_count > 0) {
+            for (span(data.textures, data.textures_count)) |*texture| {
+                std.debug.print("Texture {s}\n", .{texture.image.*.uri});
+            }
+        }
     }
 
     fn addNode(self: *Builder, node: *const c.cgltf_node) BuildError!void {
