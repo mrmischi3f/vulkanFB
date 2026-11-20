@@ -17,17 +17,20 @@ pub const GuiInit = struct {
     imageCount: u32,
     colorFormat: c.VkFormat,
     depthFormat: c.VkFormat,
+    allocator: std.mem.Allocator,
 };
 
 pub const Gui = struct {
     pool: c.VkDescriptorPool = null,
     device: c.VkDevice = null,
     ready: bool = false,
+    allocator: std.mem.Allocator = undefined,
 
     pub fn init(self: *Gui, d: GuiInit) !void {
         g_colorFormat = d.colorFormat;
         g_depthFormat = d.depthFormat;
         self.device = d.device.deviceHandler;
+        self.allocator = d.allocator;
 
         const poolSizes = [_]c.VkDescriptorPoolSize{
             .{ .type = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 100 },
@@ -78,15 +81,18 @@ pub const Gui = struct {
         c.ImGui_NewFrame();
     }
 
-    pub fn renderEngineWindow(self: *Gui, scene: *Scene) void {
-        _ = self;
+    pub fn renderEngineWindow(self: *Gui, scene: *Scene) !void {
         _ = c.ImGui_Begin("Engine:", null, 0);
         c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
         if (c.ImGui_TreeNode("Objects")) {
-            for (scene.objects.items) |*object| {
+            for (scene.objects.items, 0..) |*object, idx| {
+                const id = try std.fmt.allocPrint(self.allocator, "{d}", .{idx});
+                defer self.allocator.free(id);
+                _ = c.ImGui_PushID(id.ptr);
                 _ = c.ImGui_DragFloat3Ex("Position", &object.transform.position.x, 0.05, 0, 0, "%.2f", 0);
                 _ = c.ImGui_DragFloat3Ex("Rotation", &object.transform.rotation.x, 0.05, 0, 0, "%.2f", 0);
                 _ = c.ImGui_DragFloat3Ex("Scale", &object.transform.scale.x, 0.05, 0, 0, "%.2f", 0);
+                _ = c.ImGui_PopID();
             }
             c.ImGui_TreePop();
         }

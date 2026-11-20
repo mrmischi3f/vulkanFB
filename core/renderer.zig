@@ -256,7 +256,7 @@ pub const Renderer = struct {
 
         // 4. ImGui: start the frame and build the UI
         self.gui.beginFrame();
-        self.gui.renderEngineWindow(scene);
+        try self.gui.renderEngineWindow(scene);
 
         // 5. Record the command buffer
         const cmd = frame.commandBuffer;
@@ -764,6 +764,7 @@ pub const Renderer = struct {
             .imageCount = @intCast(self.context.swapchainImages.len),
             .colorFormat = c.VK_FORMAT_B8G8R8A8_SRGB,
             .depthFormat = depth_format,
+            .allocator = self.allocator,
         });
     }
 };
