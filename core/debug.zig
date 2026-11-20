@@ -89,6 +89,7 @@ pub const Gui = struct {
                 const id = try std.fmt.allocPrint(self.allocator, "{d}", .{idx});
                 defer self.allocator.free(id);
                 _ = c.ImGui_PushID(id.ptr);
+                c.ImGui_Text(id.ptr);
                 _ = c.ImGui_DragFloat3Ex("Position", &object.transform.position.x, 0.05, 0, 0, "%.2f", 0);
                 _ = c.ImGui_DragFloat3Ex("Rotation", &object.transform.rotation.x, 0.05, 0, 0, "%.2f", 0);
                 _ = c.ImGui_DragFloat3Ex("Scale", &object.transform.scale.x, 0.05, 0, 0, "%.2f", 0);
