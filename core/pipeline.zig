@@ -9,7 +9,7 @@ pub const Pipeline = struct {
     pipelineHandle: c.VkPipeline,
     layout: c.VkPipelineLayout,
 
-    pub fn init(device: c.VkDevice, colorFormat: c.VkFormat, depthFormat: c.VkFormat, shader: Shader) !Pipeline {
+    pub fn init(device: c.VkDevice, colorFormat: c.VkFormat, depthFormat: c.VkFormat, setLayout: c.VkDescriptorSetLayout, shader: Shader) !Pipeline {
         var retPipeline = std.mem.zeroes(Pipeline);
         const stages = shader.getStages();
 
@@ -97,6 +97,8 @@ pub const Pipeline = struct {
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pPushConstantRanges = &pcRange,
             .pushConstantRangeCount = 1,
+            .setLayoutCount = 1,
+            .pSetLayouts = &setLayout,
         };
         try check(c.vkCreatePipelineLayout(device, &layoutInfo, null, &retPipeline.layout));
         errdefer c.vkDestroyPipelineLayout(device, retPipeline.layout, null);

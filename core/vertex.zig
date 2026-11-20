@@ -7,15 +7,17 @@ pub const Vertex = extern struct {
     uv: [2]f32,
 };
 
+const n = 0.57735027; // 1 / sqrt(3)
+
 pub const cube_vertices = [_]Vertex{
-    .{ .pos = .{ -1, -1, -1 }, .normal = .{ 1, 0, 0 }, .uv = .{ 0, 0 } }, // 0
-    .{ .pos = .{ 1, -1, -1 }, .normal = .{ 0, 1, 0 }, .uv = .{ 0, 0 } }, // 1
-    .{ .pos = .{ 1, 1, -1 }, .normal = .{ 0, 0, 1 }, .uv = .{ 0, 0 } }, // 2
-    .{ .pos = .{ -1, 1, -1 }, .normal = .{ 1, 1, 0 }, .uv = .{ 0, 0 } }, // 3
-    .{ .pos = .{ -1, -1, 1 }, .normal = .{ 1, 0, 1 }, .uv = .{ 0, 0 } }, // 4
-    .{ .pos = .{ 1, -1, 1 }, .normal = .{ 0, 1, 1 }, .uv = .{ 0, 0 } }, // 5
-    .{ .pos = .{ 1, 1, 1 }, .normal = .{ 1, 1, 1 }, .uv = .{ 0, 0 } }, // 6
-    .{ .pos = .{ -1, 1, 1 }, .normal = .{ 0.3, 0.3, 0.3 }, .uv = .{ 0, 0 } }, // 7
+    .{ .pos = .{ -1, -1, -1 }, .normal = .{ -n, -n, -n }, .uv = .{ 0, 1 } }, // 0
+    .{ .pos = .{ 1, -1, -1 }, .normal = .{ n, -n, -n }, .uv = .{ 1, 1 } }, // 1
+    .{ .pos = .{ 1, 1, -1 }, .normal = .{ n, n, -n }, .uv = .{ 1, 0 } }, // 2
+    .{ .pos = .{ -1, 1, -1 }, .normal = .{ -n, n, -n }, .uv = .{ 0, 0 } }, // 3
+    .{ .pos = .{ -1, -1, 1 }, .normal = .{ -n, -n, n }, .uv = .{ 0, 1 } }, // 4
+    .{ .pos = .{ 1, -1, 1 }, .normal = .{ n, -n, n }, .uv = .{ 1, 1 } }, // 5
+    .{ .pos = .{ 1, 1, 1 }, .normal = .{ n, n, n }, .uv = .{ 1, 0 } }, // 6
+    .{ .pos = .{ -1, 1, 1 }, .normal = .{ -n, n, n }, .uv = .{ 0, 0 } }, // 7
 };
 
 // Counter-clockwise seen from outside (right-handed, Y up)
