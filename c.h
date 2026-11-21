@@ -6,3 +6,5 @@
 #include "dcimgui.h"
 #include "dcimgui_impl_vulkan.h"
 #include "dcimgui_impl_win32.h"
+
+#include "cgltf.h"

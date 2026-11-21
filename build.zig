@@ -50,6 +50,7 @@ pub fn build(b: *std.Build) void {
     translate_c.addIncludePath(b.path("deps/include"));
     translate_c.addIncludePath(b.path("deps/vma"));
     translate_c.addIncludePath(b.path("deps/imgui"));
+    translate_c.addIncludePath(b.path("deps/cgltf"));
     translate_c.defineCMacro("VK_USE_PLATFORM_WIN32_KHR", "1");
     // Declare Win32 handles (HWND, HINSTANCE, ...) as plain void* so they match
     // the ?*anyopaque handles in window.zig without casting.
@@ -69,9 +70,15 @@ pub fn build(b: *std.Build) void {
     // VMA is header-only C++: compile its implementation once and link libc++.
     exe.root_module.addIncludePath(b.path("deps/include"));
     exe.root_module.addIncludePath(b.path("deps/vma"));
+    exe.root_module.addIncludePath(b.path("deps/cgltf"));
     exe.root_module.addCSourceFile(.{
         .file = b.path("deps/vma/vma.cpp"),
         .flags = &.{"-std=c++17"},
+    });
+
+    exe.root_module.addCSourceFile(.{
+        .file = b.path("deps/cgltf/cgltf_impl.c"),
+        .flags = &.{"-std=c99"},
     });
     exe.root_module.addIncludePath(b.path("deps/imgui"));
 
