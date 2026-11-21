@@ -288,7 +288,8 @@ pub const Renderer = struct {
             .imageLayout = c.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .loadOp = c.VK_ATTACHMENT_LOAD_OP_CLEAR,
             .storeOp = c.VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue = .{ .color = .{ .float32 = .{ 0.0, 0.0, 0.0, 1.0 } } },
+            // Dark slate #1E2A3A, given in linear values: the sRGB swapchain converts on write
+            .clearValue = .{ .color = .{ .float32 = .{ 0.013, 0.023, 0.042, 1.0 } } },
         };
 
         const depthAttachment: c.VkRenderingAttachmentInfo = .{
