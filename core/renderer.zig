@@ -13,6 +13,8 @@ const Gui = @import("debug.zig").Gui;
 const matrix = @import("../math/matrix.zig");
 const Buffer = @import("buffer.zig").Buffer;
 const Scene = @import("scene.zig").Scene;
+const UploadContext = @import("texture.zig").UploadContext;
+const Texture = @import("texture.zig").Texture;
 const check = vkResult.check;
 const transitionImage = @import("vkUtil.zig").transitionImage;
 
@@ -25,11 +27,13 @@ const validationLayers = [_][*:0]const u8{
 // One depth format shared by the depth image, the main pipeline and ImGui's pipeline.
 pub const depth_format: c.VkFormat = c.VK_FORMAT_D32_SFLOAT;
 
-/// GPU copy of one object's mesh. gpuMeshes[i] belongs to scene.objects[i].
+/// GPU copy of one object's mesh and texture. gpuMeshes[i] belongs to scene.objects[i].
 const GpuMesh = struct {
     vertexBuffer: Buffer,
     indexBuffer: Buffer,
     indexCount: u32,
+    texture: ?Texture, // null: the descriptor set points at the renderer's white texture
+    descriptorSet: c.VkDescriptorSet, // freed with the descriptor pool
 };
 
 fn checkValidationLayerSupport(allocator: std.mem.Allocator) !bool {
@@ -132,6 +136,8 @@ pub const Renderer = struct {
     mainShader: ?Shader,
     mainPipeline: ?Pipeline,
     gpuMeshes: std.ArrayList(GpuMesh) = .empty,
+    // 1x1 white, for objects without a texture, so every draw uses the same pipeline
+    defaultTexture: ?Texture = null,
     gui: Gui = .{},
 
     pub fn create(alloc: std.mem.Allocator, io: std.Io, window: *Window) Renderer {
@@ -327,6 +333,7 @@ pub const Renderer = struct {
         for (scene.objects.items, self.gpuMeshes.items) |object, *mesh| {
             const mvp = matrix.mul(viewProj, object.transform.toMatrix());
             c.vkCmdPushConstants(cmd, self.mainPipeline.?.layout, c.VK_SHADER_STAGE_VERTEX_BIT, 0, 64, &mvp);
+            c.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, self.mainPipeline.?.layout, 0, 1, &mesh.descriptorSet, 0, null);
 
             const offset: c.VkDeviceSize = 0;
             c.vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer.handle, &offset);
@@ -432,8 +439,10 @@ pub const Renderer = struct {
         for (self.gpuMeshes.items) |*mesh| {
             mesh.vertexBuffer.clean(self.context.vmaAlloc);
             mesh.indexBuffer.clean(self.context.vmaAlloc);
+            if (mesh.texture) |*texture| texture.clean(dev, self.context.vmaAlloc);
         }
         self.gpuMeshes.deinit(self.allocator);
+        if (self.defaultTexture) |*texture| texture.clean(dev, self.context.vmaAlloc);
         c.vmaDestroyAllocator(self.context.vmaAlloc);
 
         c.vkDestroyDevice(self.context.logicalDevice.deviceHandler, null);
@@ -705,6 +714,18 @@ pub const Renderer = struct {
             .pPoolSizes = &poolSize,
         };
         try check(c.vkCreateDescriptorPool(dev, &poolInfo, null, &self.context.descriptorPool));
+
+        const white = [4]u8{ 255, 255, 255, 255 };
+        self.defaultTexture = try Texture.init(self.getUploadContext(), &white, 1, 1);
+    }
+
+    pub fn getUploadContext(self: Renderer) UploadContext {
+        return .{
+            .device = self.context.logicalDevice.deviceHandler,
+            .pool = self.context.textureCommandPool,
+            .queue = self.context.logicalDevice.deviceQueue,
+            .vma = self.context.vmaAlloc,
+        };
     }
 
     // Depth buffer: one image shared by the frames in flight, sized to the swapchain.
@@ -759,9 +780,10 @@ pub const Renderer = struct {
         c.vmaDestroyImage(self.context.vmaAlloc, self.context.depthImage, self.context.depthAlloc);
     }
 
-    // Uploads the mesh of every object that has no GPU copy yet. Objects are only
-    // ever appended to the scene, so the new ones are always at the end.
+    // Uploads the mesh and texture of every object that has no GPU copy yet. Objects
+    // are only ever appended to the scene, so the new ones are always at the end.
     fn syncMeshes(self: *Renderer, scene: *const Scene) !void {
+        const dev = self.context.logicalDevice.deviceHandler;
         for (scene.objects.items[self.gpuMeshes.items.len..]) |object| {
             const mesh = object.mesh;
             var vertexBuffer = try Buffer.init(self.context.vmaAlloc, std.mem.sliceAsBytes(mesh.vertices), c.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
@@ -769,10 +791,44 @@ pub const Renderer = struct {
             var indexBuffer = try Buffer.init(self.context.vmaAlloc, std.mem.sliceAsBytes(mesh.indices), c.VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
             errdefer indexBuffer.clean(self.context.vmaAlloc);
 
+            var texture: ?Texture = null;
+            if (object.texture) |image| {
+                texture = try Texture.init(self.getUploadContext(), image.pixels, image.width, image.height);
+            }
+            errdefer if (texture) |*t| t.clean(dev, self.context.vmaAlloc);
+
+            // One descriptor set per object (the pool holds 256), pointing at its texture
+            const allocInfo: c.VkDescriptorSetAllocateInfo = .{
+                .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                .descriptorPool = self.context.descriptorPool,
+                .descriptorSetCount = 1,
+                .pSetLayouts = &self.context.descriptorSetLayout,
+            };
+            var descriptorSet: c.VkDescriptorSet = null;
+            try check(c.vkAllocateDescriptorSets(dev, &allocInfo, &descriptorSet));
+
+            const view = if (texture) |t| t.view else self.defaultTexture.?.view;
+            const imageInfo: c.VkDescriptorImageInfo = .{
+                .sampler = self.context.sampler,
+                .imageView = view,
+                .imageLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            };
+            const write: c.VkWriteDescriptorSet = .{
+                .sType = c.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = descriptorSet,
+                .dstBinding = 0,
+                .descriptorCount = 1,
+                .descriptorType = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .pImageInfo = &imageInfo,
+            };
+            c.vkUpdateDescriptorSets(dev, 1, &write, 0, null);
+
             try self.gpuMeshes.append(self.allocator, .{
                 .vertexBuffer = vertexBuffer,
                 .indexBuffer = indexBuffer,
                 .indexCount = @intCast(mesh.indices.len),
+                .texture = texture,
+                .descriptorSet = descriptorSet,
             });
             std.debug.print("[*] Mesh uploaded ({d} vertices)\n", .{mesh.vertices.len});
         }

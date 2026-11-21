@@ -1,6 +1,7 @@
 const std = @import("std");
 const c = @import("c");
 const Mesh = @import("scene.zig").Mesh;
+const Image = @import("scene.zig").Image;
 const Vertex = @import("vertex.zig").Vertex;
 const matrix = @import("../math/matrix.zig");
 
@@ -43,9 +44,9 @@ const BuildError = std.mem.Allocator.Error || error{ TooManyVertices, InvalidGlt
 ///  - Indices are u32 (real models routinely exceed 65535 vertices). Mesh.indices must be
 ///    []u32 and the renderer must bind VK_INDEX_TYPE_UINT32.
 ///  - Missing normals are generated. Missing UVs become (0, 0).
-///  - The caller owns mesh.vertices and mesh.indices (free them with `allocator`).
-///  - Materials and textures are not read yet.
-pub fn loadModel(allocator: std.mem.Allocator, path: [:0]const u8) !Mesh {
+///  - The base colour texture of the first textured material is decoded to RGBA8.
+///  - Everything is CPU data: no GPU needed. The caller owns the result (Model.deinit).
+pub fn loadModel(allocator: std.mem.Allocator, path: [:0]const u8) !Model {
     const options = std.mem.zeroes(c.cgltf_options);
     var data: [*c]c.cgltf_data = null;
 
@@ -59,9 +60,22 @@ pub fn loadModel(allocator: std.mem.Allocator, path: [:0]const u8) !Mesh {
 
     try builder.addScene(data);
     const mesh = try builder.finish();
+    errdefer mesh.deinit(allocator);
     printSummary(path, mesh);
-    return mesh;
+
+    return .{ .mesh = mesh, .baseColor = try loadBaseColor(allocator, data, path) };
 }
+
+/// What a glTF file contains, as CPU data. The Engine turns it into a scene Object.
+pub const Model = struct {
+    mesh: Mesh,
+    baseColor: ?Image, // null if the model has no (loadable) base colour texture
+
+    pub fn deinit(self: Model, allocator: std.mem.Allocator) void {
+        self.mesh.deinit(allocator);
+        if (self.baseColor) |image| image.deinit(allocator);
+    }
+};
 
 const Builder = struct {
     allocator: std.mem.Allocator,
@@ -95,16 +109,6 @@ const Builder = struct {
         } else {
             // Bare meshes with no nodes at all
             for (span(data.meshes, data.meshes_count)) |*mesh| try self.addMesh(mesh, matrix.identity());
-        }
-        if (data.materials_count > 0) {
-            for (span(data.materials, data.materials_count)) |*material| {
-                std.debug.print("Material {any}\n", .{material.pbr_metallic_roughness.base_color_texture.texture});
-            }
-        }
-        if (data.textures_count > 0) {
-            for (span(data.textures, data.textures_count)) |*texture| {
-                std.debug.print("Texture {s}\n", .{texture.image.*.uri});
-            }
         }
     }
 
@@ -185,6 +189,73 @@ const Builder = struct {
         if (normals == null) generateNormals(new_verts, tris, base);
     }
 };
+
+// ---- textures ----
+
+/// The base colour image of the first material that has one (falling back to the
+/// file's first image), decoded to RGBA8. A missing or unreadable image is a warning,
+/// not an error: the model still loads and draws untextured.
+fn loadBaseColor(allocator: std.mem.Allocator, data: *const c.cgltf_data, path: []const u8) !?Image {
+    const image: *const c.cgltf_image = blk: {
+        for (span(data.materials, data.materials_count)) |*material| {
+            const tex = material.pbr_metallic_roughness.base_color_texture.texture;
+            if (tex != null and tex.*.image != null) break :blk tex.*.image;
+        }
+        if (data.images_count > 0) break :blk &data.images[0..1][0];
+        return null;
+    };
+
+    return decodeImage(allocator, image, path) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            std.debug.print("[-] glTF: base colour texture not loaded ({s})\n", .{@errorName(err)});
+            return null;
+        },
+    };
+}
+
+fn decodeImage(allocator: std.mem.Allocator, image: *const c.cgltf_image, path: []const u8) !Image {
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var channels: c_int = 0;
+    var pixels: [*c]u8 = null;
+
+    if (image.buffer_view != null) {
+        // Embedded in a buffer (typical for .glb)
+        const view = image.buffer_view;
+        const bytes = c.cgltf_buffer_view_data(view);
+        if (bytes == null) return error.ImageDataMissing;
+        pixels = c.stbi_load_from_memory(bytes, @intCast(view.*.size), &w, &h, &channels, 4);
+    } else if (image.uri != null) {
+        const uri = std.mem.span(image.uri);
+        if (std.mem.startsWith(u8, uri, "data:")) return error.DataUriNotSupported;
+
+        // URIs can be percent-encoded ("my%20file.png"): decode a copy, cgltf owns the original
+        const decoded = try allocator.dupeSentinel(u8, uri, 0);
+        defer allocator.free(decoded);
+        const len = c.cgltf_decode_uri(decoded.ptr);
+
+        // The URI is relative to the .gltf file's folder
+        const dir = std.fs.path.dirname(path) orelse ".";
+        const fullPath = try std.fs.path.joinZ(allocator, &.{ dir, decoded[0..len] });
+        defer allocator.free(fullPath);
+        pixels = c.stbi_load(fullPath.ptr, &w, &h, &channels, 4); // 4 = always RGBA
+    } else {
+        return error.ImageDataMissing;
+    }
+
+    if (pixels == null) {
+        std.debug.print("[-] stb_image: {s}\n", .{c.stbi_failure_reason()});
+        return error.ImageDecodeFailed;
+    }
+    defer c.stbi_image_free(pixels);
+
+    // Copy out of stb's buffer so the scene frees every image the same way
+    const size = @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 4;
+    const owned = try allocator.dupe(u8, pixels[0..size]);
+    std.debug.print("[*] Texture loaded: {d}x{d}\n", .{ w, h });
+    return .{ .pixels = owned, .width = @intCast(w), .height = @intCast(h) };
+}
 
 // ---- helpers ----
 

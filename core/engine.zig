@@ -36,12 +36,16 @@ pub const Engine = struct {
 
     pub fn initialize(self: *Engine) !void {
         try self.renderer.initialize();
-
         // Geometry only goes into the scene; the renderer uploads it on the first frame
         //self.cube = try self.scene.constructObject("Cube", &vertex.cube_vertices, &vertex.cube_indices);
-        const mesh = try modelLoader.loadModel(self.allocator, "models/duck/Duck.gltf");
-        errdefer mesh.deinit(self.allocator); // in case addObject fails
-        _ = try self.scene.addObject(.{ .name = "Duck", .mesh = mesh, .transform = .default });
+        const model = try modelLoader.loadModel(self.allocator, "models/duck/Duck.gltf");
+        errdefer model.deinit(self.allocator); // in case addObject fails
+        _ = try self.scene.addObject(.{
+            .name = "Duck",
+            .mesh = model.mesh,
+            .texture = model.baseColor,
+            .transform = .default,
+        });
     }
 
     pub fn render(self: *Engine) !void {

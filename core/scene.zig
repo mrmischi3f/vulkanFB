@@ -20,6 +20,18 @@ pub const Mesh = struct {
     }
 };
 
+/// CPU-side RGBA8 image (width * height * 4 bytes), owned by the object it belongs to.
+/// `pixels` must be allocated with the scene's allocator.
+pub const Image = struct {
+    pixels: []u8,
+    width: u32,
+    height: u32,
+
+    pub fn deinit(self: Image, allocator: std.mem.Allocator) void {
+        allocator.free(self.pixels);
+    }
+};
+
 /// Where an object is, as readable values; toMatrix() builds the model matrix
 /// when drawing. Rotation is in radians around X, Y and Z, applied Z first, then X,
 /// then Y (so rotation.y is the yaw, like the camera's).
@@ -49,6 +61,7 @@ pub const Transform = struct {
 pub const Object = struct {
     name: [:0]const u8, // zero-terminated so it can go straight to ImGui
     mesh: Mesh,
+    texture: ?Image = null, // base colour; null draws plain white
     transform: Transform,
 };
 
@@ -97,7 +110,10 @@ pub const Scene = struct {
     }
 
     pub fn deinit(self: *Scene) void {
-        for (self.objects.items) |object| object.mesh.deinit(self.allocator);
+        for (self.objects.items) |object| {
+            object.mesh.deinit(self.allocator);
+            if (object.texture) |image| image.deinit(self.allocator);
+        }
         self.objects.deinit(self.allocator);
     }
 
@@ -115,7 +131,7 @@ pub const Scene = struct {
         });
     }
 
-    /// Takes ownership of obj.mesh (it must come from self.allocator).
+    /// Takes ownership of obj.mesh and obj.texture (they must come from self.allocator).
     pub fn addObject(self: *Scene, obj: Object) !ObjectId {
         try self.objects.append(self.allocator, obj);
         return self.objects.items.len - 1;

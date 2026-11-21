@@ -8,3 +8,4 @@
 #include "dcimgui_impl_win32.h"
 
 #include "cgltf.h"
+#include "stb_image.h"
