@@ -9,6 +9,7 @@ const Scene = scene_.Scene;
 const ObjectId = scene_.ObjectId;
 const vertex = @import("vertex.zig");
 const matrix = @import("../math/matrix.zig");
+const modelLoader = @import("modelLoader.zig");
 
 /// Owns the Renderer (all Vulkan) and the Scene (all geometry) and drives them each frame.
 pub const Engine = struct {
@@ -37,7 +38,10 @@ pub const Engine = struct {
         try self.renderer.initialize();
 
         // Geometry only goes into the scene; the renderer uploads it on the first frame
-        self.cube = try self.scene.addObject("Cube", &vertex.cube_vertices, &vertex.cube_indices, .{});
+        //self.cube = try self.scene.constructObject("Cube", &vertex.cube_vertices, &vertex.cube_indices);
+        const mesh = try modelLoader.loadModel(self.allocator, "models/duck/Duck.gltf");
+        errdefer mesh.deinit(self.allocator); // in case addObject fails
+        _ = try self.scene.addObject(.{ .name = "Duck", .mesh = mesh, .transform = .default });
     }
 
     pub fn render(self: *Engine) !void {

@@ -16,6 +16,7 @@ pub const GuiInit = struct {
     imageCount: u32,
     colorFormat: c.VkFormat,
     depthFormat: c.VkFormat,
+    allocator: std.mem.Allocator,
 };
 
 /// The Vulkan + Win32 backend of ImGui, owned by the Renderer. Building the
@@ -24,11 +25,13 @@ pub const Gui = struct {
     pool: c.VkDescriptorPool = null,
     device: c.VkDevice = null,
     ready: bool = false,
+    allocator: std.mem.Allocator = undefined,
 
     pub fn init(self: *Gui, d: GuiInit) !void {
         g_colorFormat = d.colorFormat;
         g_depthFormat = d.depthFormat;
         self.device = d.device.deviceHandler;
+        self.allocator = d.allocator;
 
         const poolSizes = [_]c.VkDescriptorPoolSize{
             .{ .type = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 100 },

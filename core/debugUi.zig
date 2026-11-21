@@ -2,6 +2,7 @@ const std = @import("std");
 const c = @import("c");
 const Scene = @import("scene.zig").Scene;
 const Object = @import("scene.zig").Object;
+const Vec3 = @import("../math/vector.zig").Vec3;
 const CameraController = @import("cameraController.zig").CameraController;
 
 /// The debug windows and the input questions about them. Owned by the Engine so it
@@ -44,16 +45,18 @@ pub const DebugUi = struct {
         _ = self;
         if (c.ImGui_TreeNode(obj.name.ptr)) {
             const t = &obj.transform;
-            _ = c.ImGui_DragFloat3Ex("Position", &t.position, 0.05, 0, 0, "%.2f", 0);
+            // Vec3 is an extern struct (3 packed floats), so &v.x is a float[3] for ImGui
+            _ = c.ImGui_DragFloat3Ex("Position", &t.position.x, 0.05, 0, 0, "%.2f", 0);
 
             // Stored in radians, edited in degrees
-            var degrees: [3]f32 = undefined;
-            for (&degrees, t.rotation) |*d, r| d.* = std.math.radiansToDegrees(r);
+            var degrees = t.rotation.toArray();
+            for (&degrees) |*d| d.* = std.math.radiansToDegrees(d.*);
             if (c.ImGui_DragFloat3Ex("Rotation", &degrees, 1.0, 0, 0, "%.0f deg", 0)) {
-                for (&t.rotation, degrees) |*r, d| r.* = std.math.degreesToRadians(d);
+                for (&degrees) |*d| d.* = std.math.degreesToRadians(d.*);
+                t.rotation = Vec3.fromArray(degrees);
             }
 
-            _ = c.ImGui_DragFloat3Ex("Scale", &t.scale, 0.01, 0.01, 100, "%.2f", 0);
+            _ = c.ImGui_DragFloat3Ex("Scale", &t.scale.x, 0.01, 0.01, 100, "%.2f", 0);
             c.ImGui_TreePop();
         }
     }

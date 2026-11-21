@@ -1,6 +1,7 @@
 const std = @import("std");
 const matrix = @import("../math/matrix.zig");
 const Vertex = @import("vertex.zig").Vertex;
+const Vec3 = @import("../math/vector.zig").Vec3;
 
 // The scene is plain data: no Vulkan in here. The Renderer reads it every frame
 // and uploads the mesh of any object it hasn't seen yet.
@@ -8,26 +9,39 @@ const Vertex = @import("vertex.zig").Vertex;
 pub const ObjectId = usize;
 
 /// CPU-side geometry, owned by the object it belongs to.
+/// Both slices must be allocated with the scene's allocator.
 pub const Mesh = struct {
     vertices: []Vertex,
-    indices: []u16,
+    indices: []u32,
+
+    pub fn deinit(self: Mesh, allocator: std.mem.Allocator) void {
+        allocator.free(self.vertices);
+        allocator.free(self.indices);
+    }
 };
 
 /// Where an object is, as readable values; toMatrix() builds the model matrix
 /// when drawing. Rotation is in radians around X, Y and Z, applied Z first, then X,
-/// then Y (so rotation[1] is the yaw, like the camera's).
+/// then Y (so rotation.y is the yaw, like the camera's).
 pub const Transform = struct {
-    position: [3]f32 = .{ 0, 0, 0 },
-    rotation: [3]f32 = .{ 0, 0, 0 },
-    scale: [3]f32 = .{ 1, 1, 1 },
+    position: Vec3 = .zero,
+    rotation: Vec3 = .zero,
+    scale: Vec3 = .one,
 
-    /// translate * rotate * scale: scale first, then rotate, then move.
-    pub fn toMatrix(self: *const Transform) matrix.Mat4 {
-        const p = self.position;
-        const r = self.rotation;
-        const s = self.scale;
-        const rotation = matrix.mul(matrix.rotY(r[1]), matrix.mul(matrix.rotX(r[0]), matrix.rotZ(r[2])));
-        return matrix.mul(matrix.translate(p[0], p[1], p[2]), matrix.mul(rotation, matrix.scale(s[0], s[1], s[2])));
+    pub const default: Transform = .{
+        .position = .zero,
+        .rotation = .zero,
+        .scale = .one,
+    };
+
+    pub fn toMatrix(self: Transform) matrix.Mat4 {
+        const t = matrix.translate(self.position.x, self.position.y, self.position.z);
+        const r = matrix.mul(
+            matrix.rotY(self.rotation.y),
+            matrix.mul(matrix.rotX(self.rotation.x), matrix.rotZ(self.rotation.z)),
+        );
+        const s = matrix.scale(self.scale.x, self.scale.y, self.scale.z);
+        return matrix.mul(t, matrix.mul(r, s));
     }
 };
 
@@ -83,25 +97,27 @@ pub const Scene = struct {
     }
 
     pub fn deinit(self: *Scene) void {
-        for (self.objects.items) |object| {
-            self.allocator.free(object.mesh.vertices);
-            self.allocator.free(object.mesh.indices);
-        }
+        for (self.objects.items) |object| object.mesh.deinit(self.allocator);
         self.objects.deinit(self.allocator);
     }
 
     /// Copies the geometry, so the caller's slices don't need to outlive the scene.
-    pub fn addObject(self: *Scene, name: [:0]const u8, vertices: []const Vertex, indices: []const u16, transform: Transform) !ObjectId {
+    pub fn constructObject(self: *Scene, name: [:0]const u8, vertices: []const Vertex, indices: []const u32) !ObjectId {
         const ownedVertices = try self.allocator.dupe(Vertex, vertices);
         errdefer self.allocator.free(ownedVertices);
-        const ownedIndices = try self.allocator.dupe(u16, indices);
+        const ownedIndices = try self.allocator.dupe(u32, indices);
         errdefer self.allocator.free(ownedIndices);
 
-        try self.objects.append(self.allocator, .{
+        return self.addObject(.{
             .name = name,
             .mesh = .{ .vertices = ownedVertices, .indices = ownedIndices },
-            .transform = transform,
+            .transform = .default,
         });
+    }
+
+    /// Takes ownership of obj.mesh (it must come from self.allocator).
+    pub fn addObject(self: *Scene, obj: Object) !ObjectId {
+        try self.objects.append(self.allocator, obj);
         return self.objects.items.len - 1;
     }
 

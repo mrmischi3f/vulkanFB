@@ -14,6 +14,7 @@ const matrix = @import("../math/matrix.zig");
 const Buffer = @import("buffer.zig").Buffer;
 const Scene = @import("scene.zig").Scene;
 const check = vkResult.check;
+const transitionImage = @import("vkUtil.zig").transitionImage;
 
 // Validation layers are only enabled in Debug builds.
 const enableValidationLayers = builtin.mode == .debug;
@@ -81,44 +82,6 @@ fn debugMessengerCreateInfo() c.VkDebugUtilsMessengerCreateInfoEXT {
     };
 }
 
-fn transitionImage(
-    cmd: c.VkCommandBuffer,
-    image: c.VkImage,
-    oldLayout: c.VkImageLayout,
-    newLayout: c.VkImageLayout,
-    srcStage: c.VkPipelineStageFlags2,
-    srcAccess: c.VkAccessFlags2,
-    dstStage: c.VkPipelineStageFlags2,
-    dstAccess: c.VkAccessFlags2,
-    aspect: c.VkImageAspectFlags,
-) void {
-    const barrier: c.VkImageMemoryBarrier2 = .{
-        .sType = c.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask = srcStage,
-        .srcAccessMask = srcAccess,
-        .dstStageMask = dstStage,
-        .dstAccessMask = dstAccess,
-        .oldLayout = oldLayout,
-        .newLayout = newLayout,
-        .srcQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
-        .image = image,
-        .subresourceRange = .{
-            .aspectMask = aspect,
-            .baseMipLevel = 0,
-            .levelCount = 1,
-            .baseArrayLayer = 0,
-            .layerCount = 1,
-        },
-    };
-    const dependencyInfo: c.VkDependencyInfo = .{
-        .sType = c.VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &barrier,
-    };
-    c.vkCmdPipelineBarrier2(cmd, &dependencyInfo);
-}
-
 const Frame = struct {
     cmd: c.VkCommandBuffer,
     imageIndex: u32,
@@ -151,6 +114,10 @@ const VulkanContext = struct {
     depthView: c.VkImageView,
     frames: []FrameData,
     renderSemaphores: []c.VkSemaphore,
+    sampler: c.VkSampler,
+    descriptorSetLayout: c.VkDescriptorSetLayout,
+    descriptorPool: c.VkDescriptorPool,
+    textureCommandPool: c.VkCommandPool,
 };
 
 /// Everything Vulkan: device, swapchain, frames, pipeline, ImGui and the GPU copies
@@ -190,6 +157,10 @@ pub const Renderer = struct {
                 .depthView = null,
                 .frames = &.{},
                 .renderSemaphores = &.{},
+                .sampler = null,
+                .descriptorSetLayout = null,
+                .descriptorPool = null,
+                .textureCommandPool = null,
             },
             .mainShader = null,
             .mainPipeline = null,
@@ -210,6 +181,7 @@ pub const Renderer = struct {
         try self.createSwapchainImagesViews();
         try self.createDepth();
         try self.createFrames();
+        try self.createTextureContext();
 
         try self.setupImgui();
 
@@ -358,7 +330,7 @@ pub const Renderer = struct {
 
             const offset: c.VkDeviceSize = 0;
             c.vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer.handle, &offset);
-            c.vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.handle, 0, c.VK_INDEX_TYPE_UINT16);
+            c.vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.handle, 0, c.VK_INDEX_TYPE_UINT32);
             c.vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
         }
 
@@ -448,6 +420,13 @@ pub const Renderer = struct {
 
         // Semaphores, image views, depth image, swapchain and their slices
         self.destroySwapchain();
+
+        //Destroying the context used for texture sampling
+        const dev = self.context.logicalDevice.deviceHandler;
+        c.vkDestroyCommandPool(dev, self.context.textureCommandPool, null);
+        c.vkDestroyDescriptorPool(dev, self.context.descriptorPool, null);
+        c.vkDestroyDescriptorSetLayout(dev, self.context.descriptorSetLayout, null);
+        c.vkDestroySampler(dev, self.context.sampler, null);
 
         // Everything allocated through VMA must be freed before the allocator goes
         for (self.gpuMeshes.items) |*mesh| {
@@ -680,6 +659,54 @@ pub const Renderer = struct {
         }
     }
 
+    fn createTextureContext(self: *Renderer) !void {
+        const dev = self.context.logicalDevice.deviceHandler;
+
+        const commandPoolInfo: c.VkCommandPoolCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            .flags = c.VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
+            .queueFamilyIndex = self.context.logicalDevice.queueFamilyIndex,
+        };
+        try check(c.vkCreateCommandPool(dev, &commandPoolInfo, null, &self.context.textureCommandPool));
+
+        const samplerInfo: c.VkSamplerCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter = c.VK_FILTER_LINEAR,
+            .minFilter = c.VK_FILTER_LINEAR,
+            .mipmapMode = c.VK_SAMPLER_MIPMAP_MODE_LINEAR,
+            .addressModeU = c.VK_SAMPLER_ADDRESS_MODE_REPEAT,
+            .addressModeV = c.VK_SAMPLER_ADDRESS_MODE_REPEAT,
+            .addressModeW = c.VK_SAMPLER_ADDRESS_MODE_REPEAT,
+            .maxLod = c.VK_LOD_CLAMP_NONE,
+        };
+        try check(c.vkCreateSampler(dev, &samplerInfo, null, &self.context.sampler));
+
+        const binding: c.VkDescriptorSetLayoutBinding = .{
+            .binding = 0,
+            .descriptorType = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .descriptorCount = 1,
+            .stageFlags = c.VK_SHADER_STAGE_FRAGMENT_BIT,
+        };
+        const layoutInfo: c.VkDescriptorSetLayoutCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .bindingCount = 1,
+            .pBindings = &binding,
+        };
+        try check(c.vkCreateDescriptorSetLayout(dev, &layoutInfo, null, &self.context.descriptorSetLayout));
+
+        const poolSize: c.VkDescriptorPoolSize = .{
+            .type = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .descriptorCount = 256,
+        };
+        const poolInfo: c.VkDescriptorPoolCreateInfo = .{
+            .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .maxSets = 256,
+            .poolSizeCount = 1,
+            .pPoolSizes = &poolSize,
+        };
+        try check(c.vkCreateDescriptorPool(dev, &poolInfo, null, &self.context.descriptorPool));
+    }
+
     // Depth buffer: one image shared by the frames in flight, sized to the swapchain.
     // Needs surfaceCapabilities, so it must run after createSwapchain().
     fn createDepth(self: *Renderer) !void {
@@ -763,6 +790,7 @@ pub const Renderer = struct {
             self.context.logicalDevice.deviceHandler,
             c.VK_FORMAT_B8G8R8A8_SRGB,
             depth_format,
+            self.context.descriptorSetLayout,
             self.mainShader.?,
         );
     }
@@ -776,6 +804,7 @@ pub const Renderer = struct {
             .imageCount = @intCast(self.context.swapchainImages.len),
             .colorFormat = c.VK_FORMAT_B8G8R8A8_SRGB,
             .depthFormat = depth_format,
+            .allocator = self.allocator,
         });
     }
 };
