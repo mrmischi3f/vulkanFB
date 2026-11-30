@@ -347,17 +347,23 @@ pub const Renderer = struct {
         const scissor: c.VkRect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent };
         c.vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-        // Scene: one draw per object, MVP through push constants
+        // Scene: one draw per object. Layout of the push constants: see Pipeline.
+        const layout = self.mainPipeline.?.layout;
         const aspect = @as(f32, @floatFromInt(extent.width)) / @as(f32, @floatFromInt(extent.height));
         const proj = matrix.perspective(scene.camera.fovY, aspect, scene.camera.near, scene.camera.far);
         const viewProj = matrix.mul(proj, scene.camera.viewMatrix());
 
+        // Same for every object: pushed once, they stay set for all the draws below
+        c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_VERTEX_BIT, Pipeline.viewProjOffset, @sizeOf(matrix.Mat4), &viewProj);
+        // Specular needs the camera position: copy it in rather than storing it in two places
+        var lighting = scene.lighting;
+        lighting.viewPos = scene.camera.position;
+        c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_FRAGMENT_BIT, Pipeline.lightingOffset, @sizeOf(scene_.Lighting), &lighting);
+
         for (scene.objects.items, self.gpuMeshes.items) |object, *mesh| {
-            const mvp = matrix.mul(viewProj, object.transform.toMatrix());
-            // Push constant block: bytes 0-63 = MVP (vertex), 64+ = lighting (fragment)
-            c.vkCmdPushConstants(cmd, self.mainPipeline.?.layout, c.VK_SHADER_STAGE_VERTEX_BIT, 0, 64, &mvp);
-            c.vkCmdPushConstants(cmd, self.mainPipeline.?.layout, c.VK_SHADER_STAGE_FRAGMENT_BIT, 64, @sizeOf(scene_.Lighting), &scene.lighting);
-            c.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, self.mainPipeline.?.layout, 0, 1, &mesh.descriptorSet, 0, null);
+            const model = object.transform.toMatrix();
+            c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_VERTEX_BIT, Pipeline.modelOffset, @sizeOf(matrix.Mat4), &model);
+            c.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &mesh.descriptorSet, 0, null);
 
             const offset: c.VkDeviceSize = 0;
             c.vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer.handle, &offset);
@@ -857,6 +863,13 @@ pub const Renderer = struct {
     }
 
     fn createPipeline(self: *Renderer) !void {
+        // Vulkan only guarantees 128 bytes of push constants; this block is bigger
+        const limit = self.context.physicalDevice.deviceProperties.limits.maxPushConstantsSize;
+        if (Pipeline.pushConstantsSize > limit) {
+            std.debug.print("[-] Push constants need {d} bytes, this GPU allows {d}\n", .{ Pipeline.pushConstantsSize, limit });
+            return error.PushConstantsTooLarge;
+        }
+
         self.mainPipeline = try Pipeline.init(
             self.context.logicalDevice.deviceHandler,
             c.VK_FORMAT_B8G8R8A8_SRGB,

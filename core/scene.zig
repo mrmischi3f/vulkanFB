@@ -65,9 +65,16 @@ pub const Object = struct {
     transform: Transform,
 };
 
+/// Copied to the GPU as push constants: must match the block in frag.glsl.
+/// Each vec3 is paired with a float so both sides agree on the layout
+/// (GLSL starts every vec3 on a 16-byte boundary).
 pub const Lighting = extern struct {
     ambientColor: [3]f32,
     ambientStrength: f32,
+    lightPos: [3]f32,
+    specularStrength: f32,
+    viewPos: [3]f32, // camera position: filled in by the renderer every frame
+    shininess: f32, // higher = smaller, sharper highlight
 };
 
 /// Right-handed, Y up. At yaw = pitch = 0 it looks down -Z.
@@ -112,6 +119,10 @@ pub const Scene = struct {
     lighting: Lighting = .{
         .ambientColor = .{ 1.0, 1.0, 1.0 },
         .ambientStrength = 0.1,
+        .lightPos = .{ 2.0, 3.0, 3.0 },
+        .specularStrength = 0.5,
+        .viewPos = .{ 0, 0, 0 },
+        .shininess = 32.0,
     },
 
     pub fn init(alloc: std.mem.Allocator) Scene {
