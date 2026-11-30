@@ -2,12 +2,16 @@ const std = @import("std");
 const c = @import("c");
 const event = @import("core/events/event.zig");
 
+const WORD = u16;
+const DWORD = u32;
 const HWND = ?*anyopaque;
 const HINSTANCE = ?*anyopaque;
 const HANDLE = ?*anyopaque;
 const WPARAM = usize;
 const LPARAM = isize;
 const LRESULT = isize;
+const LPCSTR = [*:0]const u8;
+const LPSTR = [*]u8;
 
 const WNDPROC = *const fn (
     HWND,
@@ -44,6 +48,32 @@ pub const MSG = extern struct {
     time: u32,
     pt: POINT,
     lPrivate: u32,
+};
+
+const OPENFILENAMEA = extern struct {
+    lStructSize: u32 = @sizeOf(OPENFILENAMEA),
+    hwndOwner: HWND,
+    hInstance: HINSTANCE = null,
+    lpstrFilter: ?LPCSTR = null,
+    lpstrCustomFilter: ?LPSTR = null,
+    nMaxCustFilter: DWORD = 0,
+    nFilterIndex: DWORD = 0,
+    lpstrFile: ?LPSTR,
+    nMaxFile: DWORD,
+    lpstrFileTitle: ?LPSTR = null,
+    nMaxFileTitle: DWORD = 0,
+    lpstrInitialDir: ?LPCSTR = null,
+    lpstrTitle: ?LPCSTR,
+    Flags: DWORD = 0,
+    nFileOffset: WORD = 0,
+    nFileExtension: WORD = 0,
+    lpstrDefExt: ?LPCSTR = null,
+    lCustData: LPARAM = 0,
+    lpfnHook: ?*anyopaque = null,
+    lpTemplateName: ?LPCSTR = null,
+    pvReserved: ?*anyopaque = null,
+    dwReserved: DWORD = 0,
+    FlagsEx: DWORD = 0,
 };
 
 const WM_SIZE = 0x0005;
@@ -109,6 +139,12 @@ extern "user32" fn PeekMessageW(
     u32,
 ) callconv(.winapi) i32;
 
+extern "comdlg32" fn GetOpenFileNameA(
+    *OPENFILENAMEA,
+) callconv(.winapi) i32;
+
+extern "comdlg32" fn CommDlgExtendedError() callconv(.winapi) i32;
+
 extern "user32" fn PostQuitMessage(
     i32,
 ) callconv(.winapi) void;
@@ -134,6 +170,9 @@ const PM_REMOVE = 0x0001;
 const WS_OVERLAPPEDWINDOW = 0x00CF0000;
 const CW_USEDEFAULT: i32 = @bitCast(@as(u32, 0x80000000));
 const SW_SHOWDEFAULT = 10;
+
+const OFN_PATHMUSTEXIST = 0x00000800;
+const OFN_FILEMUSTEXIST = 0x00001000;
 
 var g_should_close = false;
 // WM_KILLFOCUS is sent straight to wndProc, never through the message queue,
@@ -303,6 +342,27 @@ pub const Window = struct {
     pub fn triggerClose(self: Window) void {
         _ = self;
         g_should_close = true;
+    }
+
+    pub fn openFiles(self: Window, allocator: std.mem.Allocator, title: [*:0]const u8) ![:0]u8 {
+        var filename: [1024]u8 = @splat(0);
+        var fileOpt: OPENFILENAMEA = .{
+            .hwndOwner = self.hwnd,
+            .lpstrFile = &filename,
+            .nMaxFile = filename.len,
+            .lpstrTitle = title,
+            .Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
+        };
+
+        const res = GetOpenFileNameA(&fileOpt);
+        if (res == 0) {
+            const err = CommDlgExtendedError();
+            std.debug.print("Error while opening File Dialog {d}", .{err});
+            return error.FILE_NOT_FOUND;
+        }
+
+        const path = std.mem.sliceTo(&filename, 0);
+        return try allocator.dupeSentinel(u8, path, 0);
     }
 
     pub fn close(self: *Window) void {

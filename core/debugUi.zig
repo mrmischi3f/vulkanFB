@@ -4,6 +4,7 @@ const Scene = @import("scene.zig").Scene;
 const Object = @import("scene.zig").Object;
 const Vec3 = @import("../math/vector.zig").Vec3;
 const CameraController = @import("cameraController.zig").CameraController;
+const Window = @import("../window.zig").Window;
 
 /// The debug windows and the input questions about them. Owned by the Engine so it
 /// can reach anything (scene, camera controller, ...); the Vulkan/Win32 side of
@@ -100,12 +101,19 @@ pub const DebugUi = struct {
         return c.ImGui_GetIO().*.WantCaptureMouse;
     }
 
+    /// dt: seconds since the previous frame
+    pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController, window: *Window, dt: f32) !void {
     /// dt: seconds since the previous frame. gpuMs: GPU time of a recent frame, if known.
     pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController, dt: f32, gpuMs: ?f32) void {
         _ = c.ImGui_Begin("Engine:", null, 0);
         self.showPerformance(dt, gpuMs);
         if (c.ImGui_TreeNode("Objects")) {
             c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
+            if (c.ImGui_Button("Add Obj")) {
+                const filename = try window.*.openFiles(scene.allocator, "Open GLTF");
+                std.debug.print("Opened: {s}", .{filename});
+                scene.allocator.free(filename);
+            }
             for (scene.objects.items, 0..) |*object, i| {
                 // Objects can share a name: give each its own ImGui ID
                 c.ImGui_PushIDInt(@intCast(i));
