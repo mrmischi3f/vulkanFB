@@ -1,5 +1,6 @@
 const std = @import("std");
 const c = @import("c");
+const scene = @import("scene.zig");
 const check = @import("vkResult.zig").check;
 
 const Vertex = @import("vertex.zig").Vertex;
@@ -91,12 +92,23 @@ pub const Pipeline = struct {
             .pDynamicStates = &dynamicStates,
         };
 
-        const pcRange: c.VkPushConstantRange = .{ .stageFlags = c.VK_SHADER_STAGE_VERTEX_BIT, .offset = 0, .size = 64 };
+        const pcRanges = [_]c.VkPushConstantRange{
+            .{
+                .stageFlags = c.VK_SHADER_STAGE_VERTEX_BIT,
+                .offset = 0,
+                .size = 64,
+            },
+            .{
+                .stageFlags = c.VK_SHADER_STAGE_FRAGMENT_BIT,
+                .offset = 64,
+                .size = @sizeOf(scene.Lighting),
+            },
+        };
 
         const layoutInfo: c.VkPipelineLayoutCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-            .pPushConstantRanges = &pcRange,
-            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &pcRanges,
+            .pushConstantRangeCount = pcRanges.len,
             .setLayoutCount = 1,
             .pSetLayouts = &setLayout,
         };

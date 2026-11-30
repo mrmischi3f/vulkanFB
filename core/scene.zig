@@ -65,6 +65,11 @@ pub const Object = struct {
     transform: Transform,
 };
 
+pub const Lighting = extern struct {
+    ambientColor: [3]f32,
+    ambientStrength: f32,
+};
+
 /// Right-handed, Y up. At yaw = pitch = 0 it looks down -Z.
 /// Positive yaw turns left, positive pitch looks up (both in radians).
 pub const Camera = struct {
@@ -104,6 +109,10 @@ pub const Scene = struct {
     allocator: std.mem.Allocator,
     objects: std.ArrayList(Object) = .empty,
     camera: Camera = .{},
+    lighting: Lighting = .{
+        .ambientColor = .{ 1.0, 1.0, 1.0 },
+        .ambientStrength = 0.1,
+    },
 
     pub fn init(alloc: std.mem.Allocator) Scene {
         return .{ .allocator = alloc };

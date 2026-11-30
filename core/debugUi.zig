@@ -13,9 +13,11 @@ pub const DebugUi = struct {
     // Recent frame times in ms, a ring buffer for the graph
     frameTimes: [120]f32 = @splat(0),
     frameTimeIndex: usize = 0,
+    gpuTimes: [120]f32 = @splat(0),
 
-    fn showPerformance(self: *DebugUi, dt: f32) void {
+    fn showPerformance(self: *DebugUi, dt: f32, gpuMs: ?f32) void {
         self.frameTimes[self.frameTimeIndex] = dt * 1000.0;
+        self.gpuTimes[self.frameTimeIndex] = gpuMs orelse 0;
         self.frameTimeIndex = (self.frameTimeIndex + 1) % self.frameTimes.len;
 
         // ImGui's own estimate: a rolling average over the last 60 frames
@@ -39,6 +41,27 @@ pub const DebugUi = struct {
             .{ .x = 0, .y = 60 },
             @sizeOf(f32),
         );
+
+        // What the GPU actually spends per frame. With vsync the frame time above is
+        // always ~16.7 ms; this shows how much of that is real work.
+        if (gpuMs) |ms| {
+            var gpuWorst: f32 = 0;
+            for (self.gpuTimes) |t| gpuWorst = @max(gpuWorst, t);
+            c.ImGui_Text("GPU: %.3f ms (worst %.3f ms)", @as(f64, ms), @as(f64, gpuWorst));
+            c.ImGui_PlotLinesEx(
+                "##gpuTimes",
+                &self.gpuTimes,
+                self.gpuTimes.len,
+                @intCast(self.frameTimeIndex),
+                null,
+                0,
+                std.math.floatMax(f32), // auto-scale: GPU times are far below a frame
+                .{ .x = 0, .y = 40 },
+                @sizeOf(f32),
+            );
+        } else {
+            c.ImGui_Text("GPU: n/a");
+        }
     }
 
     fn showObjectProps(self: *DebugUi, obj: *Object) void {
@@ -77,10 +100,10 @@ pub const DebugUi = struct {
         return c.ImGui_GetIO().*.WantCaptureMouse;
     }
 
-    /// dt: seconds since the previous frame
-    pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController, dt: f32) void {
+    /// dt: seconds since the previous frame. gpuMs: GPU time of a recent frame, if known.
+    pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController, dt: f32, gpuMs: ?f32) void {
         _ = c.ImGui_Begin("Engine:", null, 0);
-        self.showPerformance(dt);
+        self.showPerformance(dt, gpuMs);
         if (c.ImGui_TreeNode("Objects")) {
             c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
             for (scene.objects.items, 0..) |*object, i| {
@@ -97,6 +120,14 @@ pub const DebugUi = struct {
             _ = c.ImGui_SliderAngleEx("Pitch", &scene.camera.pitch, -89, 89, "%.0f deg", 0);
             _ = c.ImGui_SliderFloatEx("Move speed", &controller.moveSpeed, 0.5, 20, "%.1f u/s", 0);
             _ = c.ImGui_SliderFloatEx("Mouse sensitivity", &controller.mouseSensitivity, 0.0005, 0.01, "%.4f", 0);
+            c.ImGui_TreePop();
+        }
+        if (c.ImGui_TreeNode("Lighting")) {
+            _ = c.ImGui_SliderFloatEx("AL Strength", &scene.lighting.ambientStrength, 0.0, 1.0, "%.2f", 0);
+            if (c.ImGui_TreeNode("AL color")) {
+                _ = c.ImGui_ColorPicker3("AL color", &scene.lighting.ambientColor, 0);
+                c.ImGui_TreePop();
+            }
             c.ImGui_TreePop();
         }
         c.ImGui_End();

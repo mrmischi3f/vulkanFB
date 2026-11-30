@@ -12,9 +12,13 @@ const Pipeline = @import("pipeline.zig").Pipeline;
 const Gui = @import("debug.zig").Gui;
 const matrix = @import("../math/matrix.zig");
 const Buffer = @import("buffer.zig").Buffer;
-const Scene = @import("scene.zig").Scene;
+const scene_ = @import("scene.zig");
+const Scene = scene_.Scene;
 const UploadContext = @import("texture.zig").UploadContext;
 const Texture = @import("texture.zig").Texture;
+const GpuTimer = @import("gpuTimer.zig").GpuTimer;
+const DescriptorAllocator = @import("descriptorAllocator.zig").DescriptorAllocator;
+const PoolRatio = @import("descriptorAllocator.zig").PoolRatio;
 const check = vkResult.check;
 const transitionImage = @import("vkUtil.zig").transitionImage;
 
@@ -120,8 +124,12 @@ const VulkanContext = struct {
     renderSemaphores: []c.VkSemaphore,
     sampler: c.VkSampler,
     descriptorSetLayout: c.VkDescriptorSetLayout,
-    descriptorPool: c.VkDescriptorPool,
     textureCommandPool: c.VkCommandPool,
+};
+
+// Each object's descriptor set holds one combined image sampler (its texture)
+const objectSetRatios = [_]PoolRatio{
+    .{ .type = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .perSet = 1 },
 };
 
 /// Everything Vulkan: device, swapchain, frames, pipeline, ImGui and the GPU copies
@@ -138,6 +146,8 @@ pub const Renderer = struct {
     gpuMeshes: std.ArrayList(GpuMesh) = .empty,
     // 1x1 white, for objects without a texture, so every draw uses the same pipeline
     defaultTexture: ?Texture = null,
+    descriptorAllocator: DescriptorAllocator,
+    gpuTimer: GpuTimer = .{},
     gui: Gui = .{},
 
     pub fn create(alloc: std.mem.Allocator, io: std.Io, window: *Window) Renderer {
@@ -165,11 +175,11 @@ pub const Renderer = struct {
                 .renderSemaphores = &.{},
                 .sampler = null,
                 .descriptorSetLayout = null,
-                .descriptorPool = null,
                 .textureCommandPool = null,
             },
             .mainShader = null,
             .mainPipeline = null,
+            .descriptorAllocator = .{ .allocator = alloc, .ratios = &objectSetRatios },
         };
     }
 
@@ -188,6 +198,13 @@ pub const Renderer = struct {
         try self.createDepth();
         try self.createFrames();
         try self.createTextureContext();
+        self.gpuTimer = try GpuTimer.init(
+            self.context.logicalDevice.deviceHandler,
+            self.context.physicalDevice.deviceHandler,
+            self.context.physicalDevice.deviceProperties,
+            self.context.logicalDevice.queueFamilyIndex,
+            @intCast(self.frameFlightCount),
+        );
 
         try self.setupImgui();
 
@@ -218,13 +235,16 @@ pub const Renderer = struct {
         // Upload meshes added to the scene since the last frame
         try self.syncMeshes(scene);
 
-        const frame = &self.context.frames[self.frameNumber % self.frameFlightCount];
+        const slot: u32 = @intCast(self.frameNumber % self.frameFlightCount);
+        const frame = &self.context.frames[slot];
         const device = self.context.logicalDevice.deviceHandler;
         const queue = self.context.logicalDevice.deviceQueue;
         const timeout = std.math.maxInt(u64);
 
         // 1. Wait until the GPU is done with this frame slot (do NOT reset yet)
         try check(c.vkWaitForFences(device, 1, &frame.renderFence, c.VK_TRUE, timeout));
+        // This slot's previous frame is finished, so its GPU timestamps are ready
+        self.gpuTimer.collect(device, slot);
 
         // 2. Acquire. Handled by hand: OUT_OF_DATE returns early (nothing was acquired
         //    or signaled). SUBOPTIMAL is a success code and must keep rendering.
@@ -251,6 +271,7 @@ pub const Renderer = struct {
             .flags = c.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         };
         try check(c.vkBeginCommandBuffer(cmd, &beginInfo));
+        self.gpuTimer.begin(cmd, slot);
 
         // Color: UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
         transitionImage(
@@ -333,7 +354,9 @@ pub const Renderer = struct {
 
         for (scene.objects.items, self.gpuMeshes.items) |object, *mesh| {
             const mvp = matrix.mul(viewProj, object.transform.toMatrix());
+            // Push constant block: bytes 0-63 = MVP (vertex), 64+ = lighting (fragment)
             c.vkCmdPushConstants(cmd, self.mainPipeline.?.layout, c.VK_SHADER_STAGE_VERTEX_BIT, 0, 64, &mvp);
+            c.vkCmdPushConstants(cmd, self.mainPipeline.?.layout, c.VK_SHADER_STAGE_FRAGMENT_BIT, 64, @sizeOf(scene_.Lighting), &scene.lighting);
             c.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, self.mainPipeline.?.layout, 0, 1, &mesh.descriptorSet, 0, null);
 
             const offset: c.VkDeviceSize = 0;
@@ -361,6 +384,7 @@ pub const Renderer = struct {
             c.VK_IMAGE_ASPECT_COLOR_BIT,
         );
 
+        self.gpuTimer.end(cmd, slot);
         try check(c.vkEndCommandBuffer(cmd));
 
         // 6. Submit: wait for the acquired image, signal render-finished + fence
@@ -432,7 +456,8 @@ pub const Renderer = struct {
         //Destroying the context used for texture sampling
         const dev = self.context.logicalDevice.deviceHandler;
         c.vkDestroyCommandPool(dev, self.context.textureCommandPool, null);
-        c.vkDestroyDescriptorPool(dev, self.context.descriptorPool, null);
+        self.descriptorAllocator.deinit();
+        self.gpuTimer.deinit(dev);
         c.vkDestroyDescriptorSetLayout(dev, self.context.descriptorSetLayout, null);
         c.vkDestroySampler(dev, self.context.sampler, null);
 
@@ -704,20 +729,16 @@ pub const Renderer = struct {
         };
         try check(c.vkCreateDescriptorSetLayout(dev, &layoutInfo, null, &self.context.descriptorSetLayout));
 
-        const poolSize: c.VkDescriptorPoolSize = .{
-            .type = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            .descriptorCount = 256,
-        };
-        const poolInfo: c.VkDescriptorPoolCreateInfo = .{
-            .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-            .maxSets = 256,
-            .poolSizeCount = 1,
-            .pPoolSizes = &poolSize,
-        };
-        try check(c.vkCreateDescriptorPool(dev, &poolInfo, null, &self.context.descriptorPool));
+        // Pools are created on demand, as objects need descriptor sets
+        self.descriptorAllocator.device = dev;
 
         const white = [4]u8{ 255, 255, 255, 255 };
         self.defaultTexture = try Texture.init(self.getUploadContext(), &white, 1, 1);
+    }
+
+    /// GPU time of a recent frame in ms, or null if timestamps aren't available (yet).
+    pub fn gpuFrameMs(self: *const Renderer) ?f32 {
+        return self.gpuTimer.lastMs;
     }
 
     pub fn getUploadContext(self: Renderer) UploadContext {
@@ -798,15 +819,8 @@ pub const Renderer = struct {
             }
             errdefer if (texture) |*t| t.clean(dev, self.context.vmaAlloc);
 
-            // One descriptor set per object (the pool holds 256), pointing at its texture
-            const allocInfo: c.VkDescriptorSetAllocateInfo = .{
-                .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-                .descriptorPool = self.context.descriptorPool,
-                .descriptorSetCount = 1,
-                .pSetLayouts = &self.context.descriptorSetLayout,
-            };
-            var descriptorSet: c.VkDescriptorSet = null;
-            try check(c.vkAllocateDescriptorSets(dev, &allocInfo, &descriptorSet));
+            // One descriptor set per object, pointing at its texture
+            const descriptorSet = try self.descriptorAllocator.allocate(self.context.descriptorSetLayout);
 
             const view = if (texture) |t| t.view else self.defaultTexture.?.view;
             const imageInfo: c.VkDescriptorImageInfo = .{
