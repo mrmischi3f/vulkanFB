@@ -54,7 +54,7 @@ pub const Engine = struct {
 
         // UI is built between beginUi() and drawFrame()
         self.renderer.beginUi();
-        self.debugUi.draw(&self.scene, &self.cameraController, dt);
+        try self.debugUi.draw(&self.scene, &self.cameraController, self.window.?, dt);
         try self.renderer.drawFrame(&self.scene);
         self.frameNumber += 1;
     }
