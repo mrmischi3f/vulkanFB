@@ -102,17 +102,20 @@ pub const DebugUi = struct {
     }
 
     /// dt: seconds since the previous frame
-    pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController, window: *Window, dt: f32) !void {
-    /// dt: seconds since the previous frame. gpuMs: GPU time of a recent frame, if known.
-    pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController, dt: f32, gpuMs: ?f32) void {
+    pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController, window: *Window, dt: f32, gpuMs: ?f32) !void {
         _ = c.ImGui_Begin("Engine:", null, 0);
         self.showPerformance(dt, gpuMs);
         if (c.ImGui_TreeNode("Objects")) {
             c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
             if (c.ImGui_Button("Add Obj")) {
-                const filename = try window.*.openFiles(scene.allocator, "Open GLTF");
-                std.debug.print("Opened: {s}", .{filename});
-                scene.allocator.free(filename);
+                // No `try`: a failed or cancelled dialog must not take the whole frame down
+                if (window.*.openFiles(scene.allocator, "Open GLTF")) |filename| {
+                    defer scene.allocator.free(filename);
+                    std.debug.print("Opened: {s}\n", .{filename});
+                } else |err| switch (err) {
+                    error.FILE_DIALOG_CANCEL => {}, // user closed the dialog: nothing to do
+                    else => std.debug.print("[-] File dialog failed: {s}\n", .{@errorName(err)}),
+                }
             }
             for (scene.objects.items, 0..) |*object, i| {
                 // Objects can share a name: give each its own ImGui ID

@@ -171,6 +171,7 @@ const WS_OVERLAPPEDWINDOW = 0x00CF0000;
 const CW_USEDEFAULT: i32 = @bitCast(@as(u32, 0x80000000));
 const SW_SHOWDEFAULT = 10;
 
+const OFN_NOCHANGEDIR = 0x00000008;
 const OFN_PATHMUSTEXIST = 0x00000800;
 const OFN_FILEMUSTEXIST = 0x00001000;
 
@@ -351,14 +352,19 @@ pub const Window = struct {
             .lpstrFile = &filename,
             .nMaxFile = filename.len,
             .lpstrTitle = title,
-            .Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
+            // NOCHANGEDIR: otherwise the dialog moves the working directory to the folder
+            // the user browsed to, and every relative path (models/, shaders, imgui.ini) breaks
+            .Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
         };
 
         const res = GetOpenFileNameA(&fileOpt);
         if (res == 0) {
             const err = CommDlgExtendedError();
-            std.debug.print("Error while opening File Dialog {d}", .{err});
-            return error.FILE_NOT_FOUND;
+            if (err == 0) {
+                return error.FILE_DIALOG_CANCEL; // user closed/cancelled: not an error
+            }
+            std.debug.print("Error while opening File Dialog {d}\n", .{err});
+            return error.FILE_DIALOG_ERROR;
         }
 
         const path = std.mem.sliceTo(&filename, 0);
