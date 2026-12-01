@@ -55,7 +55,67 @@ pub const Transform = struct {
         const s = matrix.scale(self.scale.x, self.scale.y, self.scale.z);
         return matrix.mul(t, matrix.mul(r, s));
     }
+
+    /// The inverse of toMatrix(): splits translate * rotY * rotX * rotZ * scale back into
+    /// position, rotation and scale. Used to write gizmo edits back. Assumes positive
+    /// scale and no shear (true for anything toMatrix or the gizmo produces).
+    pub fn fromMatrix(m: matrix.Mat4) Transform {
+        // Columns 0-2 are the rotated X/Y/Z axes, each stretched by that axis' scale
+        const scale = Vec3.init(columnLength(m, 0), columnLength(m, 1), columnLength(m, 2));
+
+        // Pure rotation R, as R[row][col] (Mat4 stores m[col][row])
+        const R = struct {
+            m: matrix.Mat4,
+            s: [3]f32,
+            fn at(self: @This(), row: usize, col: usize) f32 {
+                return self.m[col][row] / @max(self.s[col], 1e-8);
+            }
+        }{ .m = m, .s = scale.toArray() };
+
+        // R = rotY(y) * rotX(x) * rotZ(z) gives:
+        //   R[1][2] = -sin(x)
+        //   R[0][2] =  sin(y)cos(x),  R[2][2] = cos(y)cos(x)
+        //   R[1][0] =  cos(x)sin(z),  R[1][1] = cos(x)cos(z)
+        const sinX = -R.at(1, 2);
+        var rotation: Vec3 = .zero;
+        rotation.x = std.math.asin(std.math.clamp(sinX, -1.0, 1.0));
+        if (@abs(sinX) < 0.9999) {
+            rotation.y = std.math.atan2(R.at(0, 2), R.at(2, 2));
+            rotation.z = std.math.atan2(R.at(1, 0), R.at(1, 1));
+        } else {
+            // Gimbal lock (x = +-90 deg): Y and Z turn around the same axis, only their
+            // combination is known. Put it all in Y: with z = 0, R[0][0] = cos y, R[2][0] = -sin y
+            rotation.y = std.math.atan2(-R.at(2, 0), R.at(0, 0));
+            rotation.z = 0;
+        }
+
+        return .{
+            .position = Vec3.init(m[3][0], m[3][1], m[3][2]),
+            .rotation = rotation,
+            .scale = scale,
+        };
+    }
+
+    fn columnLength(m: matrix.Mat4, col: usize) f32 {
+        return @sqrt(m[col][0] * m[col][0] + m[col][1] * m[col][1] + m[col][2] * m[col][2]);
+    }
 };
+
+test "Transform.fromMatrix undoes toMatrix" {
+    const cases = [_]Transform{
+        .{},
+        .{ .position = Vec3.init(1, -2, 3), .rotation = Vec3.init(0.3, 1.2, -0.7), .scale = Vec3.init(2, 0.5, 1.5) },
+        .{ .position = Vec3.init(-4, 0, 9), .rotation = Vec3.init(-1.1, -2.9, 2.5), .scale = Vec3.init(1, 1, 1) },
+        .{ .rotation = Vec3.init(std.math.pi / 2.0, 0.4, 0.0) }, // gimbal lock
+    };
+    for (cases) |original| {
+        const m = original.toMatrix();
+        const back = Transform.fromMatrix(m).toMatrix();
+        for (0..4) |col| for (0..4) |row| {
+            try std.testing.expectApproxEqAbs(m[col][row], back[col][row], 1e-4);
+        };
+    }
+}
 
 /// One thing to draw: its geometry and where it is.
 pub const Object = struct {

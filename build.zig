@@ -50,6 +50,7 @@ pub fn build(b: *std.Build) void {
     translate_c.addIncludePath(b.path("deps/include"));
     translate_c.addIncludePath(b.path("deps/vma"));
     translate_c.addIncludePath(b.path("deps/imgui"));
+    translate_c.addIncludePath(b.path("deps/imguizmo"));
     translate_c.addIncludePath(b.path("deps/cgltf"));
     translate_c.addIncludePath(b.path("deps/stb"));
     translate_c.defineCMacro("VK_USE_PLATFORM_WIN32_KHR", "1");
@@ -107,6 +108,14 @@ pub fn build(b: *std.Build) void {
         .flags = &.{
             "-std=c++17",
         },
+    });
+
+    // ImGuizmo (C++, built on ImGui) plus the small C wrapper Zig calls
+    exe.root_module.addIncludePath(b.path("deps/imguizmo"));
+    exe.root_module.addCSourceFiles(.{
+        .root = b.path("deps/imguizmo"),
+        .files = &.{ "ImGuizmo.cpp", "imguizmo_c.cpp" },
+        .flags = &.{"-std=c++17"},
     });
     exe.root_module.link_libcpp = true;
     exe.root_module.linkSystemLibrary("vulkan-1", .{});

@@ -2,6 +2,8 @@ const std = @import("std");
 const c = @import("c");
 const Scene = @import("scene.zig").Scene;
 const Object = @import("scene.zig").Object;
+const Transform = @import("scene.zig").Transform;
+const matrix = @import("../math/matrix.zig");
 const Vec3 = @import("../math/vector.zig").Vec3;
 const CameraController = @import("cameraController.zig").CameraController;
 const Window = @import("../window.zig").Window;
@@ -17,6 +19,11 @@ pub const DebugUi = struct {
     gpuTimes: [120]f32 = @splat(0),
     // Path picked with "Add Obj", waiting for the Engine to load it (see takeModelRequest)
     modelRequest: ?[:0]u8 = null,
+    // Gizmo: which object it edits (index into scene.objects) and how
+    selected: ?usize = null,
+    gizmoOperation: c.GizmoOperation = c.GIZMO_TRANSLATE,
+    gizmoLocal: bool = false,
+    gizmoDrawn: bool = false, // last frame had a gizmo on screen
 
     /// The file the user picked with "Add Obj" this frame, if any. The caller owns it
     /// (allocated with the scene's allocator) and must free it.
@@ -74,9 +81,12 @@ pub const DebugUi = struct {
         }
     }
 
-    fn showObjectProps(self: *DebugUi, obj: *Object) void {
-        _ = self;
-        if (c.ImGui_TreeNode(obj.name.ptr)) {
+    fn showObjectProps(self: *DebugUi, obj: *Object, index: usize) void {
+        const isSelected = self.selected == index;
+        const open = c.ImGui_TreeNodeEx(obj.name.ptr, if (isSelected) c.ImGuiTreeNodeFlags_Selected else 0);
+        // Clicking the name selects the object for the gizmo
+        if (c.ImGui_IsItemClicked()) self.selected = index;
+        if (open) {
             const t = &obj.transform;
             // Vec3 is an extern struct (3 packed floats), so &v.x is a float[3] for ImGui
             _ = c.ImGui_DragFloat3Ex("Position", &t.position.x, 0.05, 0, 0, "%.2f", 0);
@@ -105,13 +115,63 @@ pub const DebugUi = struct {
     /// True while the mouse is over an ImGui window or dragging one of its widgets:
     /// the app should ignore mouse clicks then.
     pub fn wantsMouse(self: *const DebugUi) bool {
-        _ = self;
         if (c.ImGui_GetCurrentContext() == null) return false;
-        return c.ImGui_GetIO().*.WantCaptureMouse;
+        if (c.ImGui_GetIO().*.WantCaptureMouse) return true;
+        // ImGuizmo draws outside any ImGui window, so ImGui doesn't count it: ask it directly
+        return self.gizmoDrawn and (c.cImGuizmo_IsOver() or c.cImGuizmo_IsUsing());
+    }
+
+    fn showGizmoControls(self: *DebugUi) void {
+        if (self.selected == null) {
+            c.ImGui_TextDisabled("Click an object's name to show its gizmo");
+            return;
+        }
+        if (c.ImGui_RadioButton("Move", self.gizmoOperation == c.GIZMO_TRANSLATE)) self.gizmoOperation = c.GIZMO_TRANSLATE;
+        c.ImGui_SameLine();
+        if (c.ImGui_RadioButton("Rotate", self.gizmoOperation == c.GIZMO_ROTATE)) self.gizmoOperation = c.GIZMO_ROTATE;
+        c.ImGui_SameLine();
+        if (c.ImGui_RadioButton("Scale", self.gizmoOperation == c.GIZMO_SCALE)) self.gizmoOperation = c.GIZMO_SCALE;
+        _ = c.ImGui_Checkbox("Local axes", &self.gizmoLocal);
+        c.ImGui_SameLine();
+        if (c.ImGui_Button("Deselect")) self.selected = null;
+    }
+
+    /// Draws the gizmo over the whole window for the selected object and writes any drag
+    /// back into its Transform.
+    fn drawGizmo(self: *DebugUi, scene: *Scene) void {
+        self.gizmoDrawn = false;
+        const index = self.selected orelse return;
+        if (index >= scene.objects.items.len) {
+            self.selected = null;
+            return;
+        }
+        const io = c.ImGui_GetIO();
+        const width = io.*.DisplaySize.x;
+        const height = io.*.DisplaySize.y;
+        if (width <= 0 or height <= 0) return; // minimized
+
+        const view = scene.camera.viewMatrix();
+        var proj = matrix.perspective(scene.camera.fovY, width / height, scene.camera.near, scene.camera.far);
+        // Our projection flips Y for Vulkan's Y-down clip space. ImGuizmo expects OpenGL's
+        // Y-up, so undo the flip for it (rendering keeps the original).
+        proj[1][1] = -proj[1][1];
+
+        // ImGuizmo only scales along the object's own axes
+        const mode: c.GizmoMode = if (self.gizmoLocal or self.gizmoOperation == c.GIZMO_SCALE) c.GIZMO_LOCAL else c.GIZMO_WORLD;
+
+        const object = &scene.objects.items[index];
+        var model = object.transform.toMatrix();
+        c.cImGuizmo_SetForegroundDrawList();
+        c.cImGuizmo_SetRect(0, 0, width, height);
+        if (c.cImGuizmo_Manipulate(@ptrCast(&view), @ptrCast(&proj), self.gizmoOperation, mode, @ptrCast(&model))) {
+            object.transform = Transform.fromMatrix(model);
+        }
+        self.gizmoDrawn = true;
     }
 
     /// dt: seconds since the previous frame
     pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController, window: *Window, dt: f32, gpuMs: ?f32) !void {
+        c.cImGuizmo_BeginFrame(); // after ImGui's NewFrame (Renderer.beginUi), before any gizmo
         _ = c.ImGui_Begin("Engine:", null, 0);
         self.showPerformance(dt, gpuMs);
         if (c.ImGui_TreeNode("Objects")) {
@@ -127,10 +187,11 @@ pub const DebugUi = struct {
                     else => std.debug.print("[-] File dialog failed: {s}\n", .{@errorName(err)}),
                 }
             }
+            self.showGizmoControls();
             for (scene.objects.items, 0..) |*object, i| {
                 // Objects can share a name: give each its own ImGui ID
                 c.ImGui_PushIDInt(@intCast(i));
-                self.showObjectProps(object);
+                self.showObjectProps(object, i);
                 c.ImGui_PopID();
             }
             c.ImGui_TreePop();
@@ -156,5 +217,7 @@ pub const DebugUi = struct {
             c.ImGui_TreePop();
         }
         c.ImGui_End();
+
+        self.drawGizmo(scene);
     }
 };

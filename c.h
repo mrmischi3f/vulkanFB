@@ -6,6 +6,7 @@
 #include "dcimgui.h"
 #include "dcimgui_impl_vulkan.h"
 #include "dcimgui_impl_win32.h"
+#include "imguizmo_c.h"
 
 #include "cgltf.h"
 #include "stb_image.h"
