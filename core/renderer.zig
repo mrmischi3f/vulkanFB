@@ -363,6 +363,8 @@ pub const Renderer = struct {
         for (scene.objects.items, self.gpuMeshes.items) |object, *mesh| {
             const model = object.transform.toMatrix();
             c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_VERTEX_BIT, Pipeline.modelOffset, @sizeOf(matrix.Mat4), &model);
+            const unlit: u32 = @intFromBool(object.unlit);
+            c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_FRAGMENT_BIT, Pipeline.unlitOffset, @sizeOf(u32), &unlit);
             c.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &mesh.descriptorSet, 0, null);
 
             const offset: c.VkDeviceSize = 0;

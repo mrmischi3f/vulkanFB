@@ -9,6 +9,7 @@ const Scene = scene_.Scene;
 const ObjectId = scene_.ObjectId;
 const vertex = @import("vertex.zig");
 const matrix = @import("../math/matrix.zig");
+const Vec3 = @import("../math/vector.zig").Vec3;
 const modelLoader = @import("modelLoader.zig");
 
 /// Owns the Renderer (all Vulkan) and the Scene (all geometry) and drives them each frame.
@@ -18,7 +19,7 @@ pub const Engine = struct {
     renderer: Renderer,
     scene: Scene,
     frameNumber: usize = 0,
-    cube: ObjectId = 0,
+    lightCube: ObjectId = 0, // small unlit cube marking the light; see syncLightCube
     window: ?*Window,
     cameraController: CameraController = .{},
     debugUi: DebugUi = .{},
@@ -37,8 +38,26 @@ pub const Engine = struct {
     pub fn initialize(self: *Engine) !void {
         try self.renderer.initialize();
         // Geometry only goes into the scene; the renderer uploads it on the first frame
-        //self.cube = try self.scene.constructObject("Cube", &vertex.cube_vertices, &vertex.cube_indices);
         _ = try self.addModelFromFile("models/duck/Duck.gltf");
+
+        // A small cube at the light's position: select "Light" and drag it with the gizmo
+        self.lightCube = try self.scene.constructObject("Light", &vertex.cube_vertices, &vertex.cube_indices);
+        const cube = self.scene.getObject(self.lightCube);
+        cube.transform.position = Vec3.fromArray(self.scene.lighting.lightPos);
+        cube.transform.scale = Vec3.splat(0.1); // the cube spans -1..1, so 0.2 units wide
+        cube.unlit = true; // the light sits inside it: lit normally, every face would be dark
+    }
+
+    /// The light cube and lighting.lightPos are the same point. During the UI the gizmo can
+    /// move the cube and the "Light Pos" slider can move the light: whichever changed wins.
+    fn syncLightCube(self: *Engine, lightPosBefore: [3]f32) void {
+        const cube = &self.scene.getObject(self.lightCube).transform;
+        const lighting = &self.scene.lighting;
+        if (!std.mem.eql(f32, &lighting.lightPos, &lightPosBefore)) {
+            cube.position = Vec3.fromArray(lighting.lightPos); // the slider moved the light
+        } else {
+            lighting.lightPos = cube.position.toArray(); // the gizmo (or nothing) moved the cube
+        }
     }
 
     /// Loads a .gltf/.glb and adds it to the scene, named after the file ("Duck.gltf" -> "Duck").
@@ -54,8 +73,10 @@ pub const Engine = struct {
         self.cameraController.update(&self.scene.camera, dt);
 
         // UI is built between beginUi() and drawFrame()
+        const lightPosBefore = self.scene.lighting.lightPos;
         self.renderer.beginUi();
         try self.debugUi.draw(&self.scene, &self.cameraController, self.window.?, dt, self.renderer.gpuFrameMs());
+        self.syncLightCube(lightPosBefore); // before any new object is added (getObject pointers)
 
         // "Add Obj" picked a file: load it now. A bad file is reported, not fatal.
         if (self.debugUi.takeModelRequest()) |path| {

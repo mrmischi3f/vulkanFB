@@ -123,6 +123,7 @@ pub const Object = struct {
     mesh: Mesh,
     texture: ?Image = null, // base colour; null draws plain white
     transform: Transform,
+    unlit: bool = false, // drawn at full brightness, ignoring the lights (e.g. the light's own marker)
 };
 
 /// Copied to the GPU as push constants: must match the block in frag.glsl.

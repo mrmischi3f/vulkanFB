@@ -13,12 +13,14 @@ pub const Pipeline = struct {
     // Push constant block layout. Must match vertex.glsl and frag.glsl.
     //   0..63    viewProj (vertex)    pushed once per frame
     //   64..127  model    (vertex)    pushed per object
-    //   128..    Lighting (fragment)  pushed once per frame
+    //   128..175 Lighting (fragment)  pushed once per frame
+    //   176..179 unlit    (fragment)  pushed per object (u32: 0 or 1)
     // Push constants keep their values between draws, so per-frame data is only pushed once.
     pub const viewProjOffset = 0;
     pub const modelOffset = 64;
     pub const lightingOffset = 128;
-    pub const pushConstantsSize = lightingOffset + @sizeOf(scene.Lighting);
+    pub const unlitOffset = lightingOffset + @sizeOf(scene.Lighting);
+    pub const pushConstantsSize = unlitOffset + @sizeOf(u32);
 
     pub fn init(device: c.VkDevice, colorFormat: c.VkFormat, depthFormat: c.VkFormat, setLayout: c.VkDescriptorSetLayout, shader: Shader) !Pipeline {
         var retPipeline = std.mem.zeroes(Pipeline);
@@ -111,7 +113,7 @@ pub const Pipeline = struct {
             .{
                 .stageFlags = c.VK_SHADER_STAGE_FRAGMENT_BIT,
                 .offset = lightingOffset,
-                .size = @sizeOf(scene.Lighting),
+                .size = pushConstantsSize - lightingOffset, // Lighting + unlit
             },
         };
 
