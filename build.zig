@@ -13,12 +13,12 @@ pub fn build(b: *std.Build) void {
         break :blk b.graph.environ_map.get("VULKAN_SDK");
     };
 
+    // ---- shaders: GLSL -> SPIR-V with glslc, installed to zig-out/shaders ----
     const Shader = struct { src: []const u8, stage: []const u8, out: []const u8 };
     const shaders = [_]Shader{
         .{ .src = "vertex.glsl", .stage = "vertex", .out = "vertex.spv" },
         .{ .src = "frag.glsl", .stage = "fragment", .out = "fragment.spv" },
     };
-
     for (shaders) |sh| {
         const compile = b.addSystemCommand(&.{ "glslc", "--target-env=vulkan1.3" });
         compile.addArg(b.fmt("-fshader-stage={s}", .{sh.stage})); // must come before the input file
@@ -40,19 +40,25 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
-    // Zig 0.17 removed @cImport: C headers are translated ahead of time by a
+    // Header folders, used both for the Zig bindings and for compiling the C/C++ sources
+    const include_dirs = [_][]const u8{
+        "deps/include", // Vulkan headers
+        "deps/vma",
+        "deps/imgui",
+        "deps/imguizmo",
+        "deps/cgltf",
+        "deps/stb",
+    };
+
+    // ---- C headers -> Zig ----
+    // Zig 0.17 removed @cImport: the headers in c.h are translated ahead of time by a
     // build step, and the result is exposed to Zig as the "c" module.
     const translate_c = b.addTranslateC(.{
         .root_source_file = b.path("c.h"),
         .target = target,
         .optimize = optimize,
     });
-    translate_c.addIncludePath(b.path("deps/include"));
-    translate_c.addIncludePath(b.path("deps/vma"));
-    translate_c.addIncludePath(b.path("deps/imgui"));
-    translate_c.addIncludePath(b.path("deps/imguizmo"));
-    translate_c.addIncludePath(b.path("deps/cgltf"));
-    translate_c.addIncludePath(b.path("deps/stb"));
+    for (include_dirs) |dir| translate_c.addIncludePath(b.path(dir));
     translate_c.defineCMacro("VK_USE_PLATFORM_WIN32_KHR", "1");
     // Declare Win32 handles (HWND, HINSTANCE, ...) as plain void* so they match
     // the ?*anyopaque handles in window.zig without casting.
@@ -64,32 +70,17 @@ pub fn build(b: *std.Build) void {
     const translate_c_step = b.step("translate-c", "Write the translated C bindings to zig-out/c.zig");
     translate_c_step.dependOn(&b.addInstallFile(translate_c.getOutput(), "c.zig").step);
 
-    if (vulkan_sdk) |sdk| {
-        exe.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "Lib" }) });
-    } else {
-        exe.step.dependOn(&b.addFail("Vulkan SDK not found: install it (sets VULKAN_SDK), or pass -Dvulkan-sdk=<path>").step);
-    }
-    // VMA is header-only C++: compile its implementation once and link libc++.
-    exe.root_module.addIncludePath(b.path("deps/include"));
-    exe.root_module.addIncludePath(b.path("deps/vma"));
-    exe.root_module.addIncludePath(b.path("deps/cgltf"));
-    exe.root_module.addIncludePath(b.path("deps/stb"));
-    exe.root_module.addCSourceFile(.{
-        .file = b.path("deps/vma/vma.cpp"),
-        .flags = &.{"-std=c++17"},
-    });
+    // ---- C/C++ dependencies, compiled into the exe ----
+    for (include_dirs) |dir| exe.root_module.addIncludePath(b.path(dir));
+    const cpp_flags: []const []const u8 = &.{"-std=c++17"};
+    const c_flags: []const []const u8 = &.{"-std=c99"};
 
-    exe.root_module.addCSourceFile(.{
-        .file = b.path("deps/cgltf/cgltf_impl.c"),
-        .flags = &.{"-std=c99"},
-    });
+    // Header-only libraries: each has one file that compiles its implementation
+    exe.root_module.addCSourceFile(.{ .file = b.path("deps/vma/vma.cpp"), .flags = cpp_flags });
+    exe.root_module.addCSourceFile(.{ .file = b.path("deps/cgltf/cgltf_impl.c"), .flags = c_flags });
+    exe.root_module.addCSourceFile(.{ .file = b.path("deps/stb/stb_image_impl.c"), .flags = c_flags });
 
-    exe.root_module.addCSourceFile(.{
-        .file = b.path("deps/stb/stb_image_impl.c"),
-        .flags = &.{"-std=c99"},
-    });
-    exe.root_module.addIncludePath(b.path("deps/imgui"));
-
+    // Dear ImGui, its Vulkan/Win32 backends, the dear_bindings C API and our WndProc shim
     exe.root_module.addCSourceFiles(.{
         .root = b.path("deps/imgui"),
         .files = &.{
@@ -105,19 +96,23 @@ pub fn build(b: *std.Build) void {
             "dcimgui_impl_win32.cpp",
             "wndproc_shim.cpp",
         },
-        .flags = &.{
-            "-std=c++17",
-        },
+        .flags = cpp_flags,
     });
 
     // ImGuizmo (C++, built on ImGui) plus the small C wrapper Zig calls
-    exe.root_module.addIncludePath(b.path("deps/imguizmo"));
     exe.root_module.addCSourceFiles(.{
         .root = b.path("deps/imguizmo"),
         .files = &.{ "ImGuizmo.cpp", "imguizmo_c.cpp" },
-        .flags = &.{"-std=c++17"},
+        .flags = cpp_flags,
     });
     exe.root_module.link_libcpp = true;
+
+    // ---- system libraries ----
+    if (vulkan_sdk) |sdk| {
+        exe.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "Lib" }) });
+    } else {
+        exe.step.dependOn(&b.addFail("Vulkan SDK not found: install it (sets VULKAN_SDK), or pass -Dvulkan-sdk=<path>").step);
+    }
     exe.root_module.linkSystemLibrary("vulkan-1", .{});
     exe.root_module.linkSystemLibrary("user32", .{});
     exe.root_module.linkSystemLibrary("gdi32", .{});
@@ -128,15 +123,15 @@ pub fn build(b: *std.Build) void {
 
     b.installArtifact(exe);
 
+    // ---- steps ----
+    // Tests in files reachable from main.zig's `test` block
     const tests = b.addTest(.{ .root_module = exe.root_module });
     const run_tests = b.addRunArtifact(tests);
-
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
-
     const run_step = b.step("run", "Run the app");
     run_step.dependOn(&run_cmd.step);
 }

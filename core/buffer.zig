@@ -1,4 +1,3 @@
-const std = @import("std");
 const c = @import("c");
 const check = @import("vkResult.zig").check;
 

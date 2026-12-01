@@ -4,11 +4,9 @@ const Renderer = @import("renderer.zig").Renderer;
 const Event = @import("events/event.zig").Event;
 const CameraController = @import("cameraController.zig").CameraController;
 const DebugUi = @import("debugUi.zig").DebugUi;
-const scene_ = @import("scene.zig");
-const Scene = scene_.Scene;
-const ObjectId = scene_.ObjectId;
+const Scene = @import("scene.zig").Scene;
+const ObjectId = @import("scene.zig").ObjectId;
 const vertex = @import("vertex.zig");
-const matrix = @import("../math/matrix.zig");
 const Vec3 = @import("../math/vector.zig").Vec3;
 const modelLoader = @import("modelLoader.zig");
 
@@ -18,9 +16,8 @@ pub const Engine = struct {
     io: std.Io,
     renderer: Renderer,
     scene: Scene,
-    frameNumber: usize = 0,
     lightCube: ObjectId = 0, // small unlit cube marking the light; see syncLightCube
-    window: ?*Window,
+    window: *Window,
     cameraController: CameraController = .{},
     debugUi: DebugUi = .{},
     lastFrameTime: ?std.Io.Timestamp = null,
@@ -75,7 +72,7 @@ pub const Engine = struct {
         // UI is built between beginUi() and drawFrame()
         const lightPosBefore = self.scene.lighting.lightPos;
         self.renderer.beginUi();
-        try self.debugUi.draw(&self.scene, &self.cameraController, self.window.?, dt, self.renderer.gpuFrameMs());
+        try self.debugUi.draw(&self.scene, &self.cameraController, self.window, dt, self.renderer.gpuFrameMs());
         self.syncLightCube(lightPosBefore); // before any new object is added (getObject pointers)
 
         // "Add Obj" picked a file: load it now. A bad file is reported, not fatal.
@@ -88,7 +85,6 @@ pub const Engine = struct {
             }
         }
         try self.renderer.drawFrame(&self.scene);
-        self.frameNumber += 1;
     }
 
     pub fn clean(self: *Engine) void {
@@ -108,17 +104,12 @@ pub const Engine = struct {
 
         // 2. Engine-wide shortcuts
         if (event == .key_down and event.key_down == .ESCAPE) {
-            self.window.?.triggerClose();
+            self.window.triggerClose();
             return;
         }
 
         // 3. Camera
         if (self.cameraController.handleEvent(event)) return;
-
-        // Nobody used it (mouse moves are too frequent to log)
-        // if (event != .close and (event != .mouse_move or event != .left_button_down or event != .right_button_down)) {
-        //     std.debug.print("Event: {any}\n", .{event});
-        // }
     }
 
     /// Seconds since the previous frame. 0 on the first frame, and capped so a long

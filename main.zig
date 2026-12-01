@@ -10,10 +10,12 @@ pub fn main(init: std.process.Init) !void {
     const allocator = gpa.allocator();
     var window = Window.init(allocator, 1280, 720, "Vulkan Stuff");
     try window.create();
+    defer window.close();
 
     var engine = Engine.create(allocator, io, &window);
     try engine.initialize();
-    errdefer engine.clean();
+    // Defers run in reverse: the engine (and its Vulkan surface) goes before the window
+    defer engine.clean();
 
     while (true) {
         for (try window.pollEvents()) |event| {
@@ -23,7 +25,11 @@ pub fn main(init: std.process.Init) !void {
         if (window.shouldClose()) break;
         try engine.render();
     }
+}
 
-    engine.clean();
-    window.close();
+test {
+    // `zig build test` only runs the tests of files reachable from here
+    _ = @import("math/matrix.zig");
+    _ = @import("math/vector.zig");
+    _ = @import("core/scene.zig");
 }

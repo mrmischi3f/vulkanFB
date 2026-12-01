@@ -1,5 +1,6 @@
 const std = @import("std");
 const Event = @import("events/event.zig").Event;
+const MousePos = @import("events/event.zig").MousePos;
 const KeyCode = @import("events/keycodes.zig").KeyCode;
 const Camera = @import("scene.zig").Camera;
 
@@ -18,7 +19,7 @@ pub const CameraController = struct {
 
     // Mouse look: active while the right button is held
     looking: bool = false,
-    lastMouse: struct { x: i16, y: i16 } = .{ .x = 0, .y = 0 },
+    lastMouse: MousePos = .{ .x = 0, .y = 0 },
     // Turning from mouse moves since the last update()
     pendingYaw: f32 = 0,
     pendingPitch: f32 = 0,
@@ -34,17 +35,17 @@ pub const CameraController = struct {
         switch (event) {
             .key_down => |key| {
                 if (!isBound(key)) return false;
-                self.held.set(@intFromEnum(key));
+                self.held.set(@backingInt(key));
                 return true;
             },
             .key_up => |key| {
                 if (!isBound(key)) return false;
-                self.held.unset(@intFromEnum(key));
+                self.held.unset(@backingInt(key));
                 return true;
             },
             .right_button_down => |pos| {
                 self.looking = true;
-                self.lastMouse = .{ .x = pos.x, .y = pos.y };
+                self.lastMouse = pos;
                 return true;
             },
             .right_button_up => {
@@ -55,7 +56,7 @@ pub const CameraController = struct {
                 if (!self.looking) return false;
                 const dx: f32 = @floatFromInt(@as(i32, pos.x) - self.lastMouse.x);
                 const dy: f32 = @floatFromInt(@as(i32, pos.y) - self.lastMouse.y);
-                self.lastMouse = .{ .x = pos.x, .y = pos.y };
+                self.lastMouse = pos;
                 // Mouse right turns right (negative yaw); mouse down (y grows) looks down
                 self.pendingYaw -= dx * self.mouseSensitivity;
                 self.pendingPitch -= dy * self.mouseSensitivity;
@@ -96,7 +97,7 @@ pub const CameraController = struct {
     }
 
     fn isHeld(self: *const CameraController, key: KeyCode) bool {
-        return self.held.isSet(@intFromEnum(key));
+        return self.held.isSet(@backingInt(key));
     }
 
     /// +1 if only `positive` is held, -1 if only `negative`, 0 if neither or both.

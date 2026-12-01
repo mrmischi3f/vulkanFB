@@ -1,5 +1,4 @@
 const std = @import("std");
-const c = @import("c");
 const event = @import("core/events/event.zig");
 
 const WORD = u16;
@@ -253,7 +252,7 @@ pub const Window = struct {
     }
 
     pub fn create(self: *Window) !void {
-        const instance = GetModuleHandleW(null);
+        const instance = self.instance;
 
         const class_name =
             try std.unicode.utf8ToUtf16LeAllocZ(
@@ -322,7 +321,7 @@ pub const Window = struct {
         ) != 0) {
             _ = TranslateMessage(&msg);
             _ = DispatchMessageW(&msg);
-            if (event.emitEvent(&msg)) |ev| {
+            if (event.fromMessage(&msg)) |ev| {
                 try self.events.append(self.allocator, ev);
             }
         }
@@ -340,12 +339,14 @@ pub const Window = struct {
         return g_should_close;
     }
 
-    pub fn triggerClose(self: Window) void {
+    pub fn triggerClose(self: *Window) void {
         _ = self;
         g_should_close = true;
     }
 
-    pub fn openFiles(self: Window, allocator: std.mem.Allocator, title: [*:0]const u8) ![:0]u8 {
+    /// Shows the Windows "Open" dialog. Returns the chosen file's full path (caller owns it),
+    /// error.DialogCancelled if the user closed it, error.DialogFailed otherwise.
+    pub fn openFiles(self: *const Window, allocator: std.mem.Allocator, title: [*:0]const u8) ![:0]u8 {
         var filename: [1024]u8 = @splat(0);
         var fileOpt: OPENFILENAMEA = .{
             .hwndOwner = self.hwnd,
@@ -361,10 +362,10 @@ pub const Window = struct {
         if (res == 0) {
             const err = CommDlgExtendedError();
             if (err == 0) {
-                return error.FILE_DIALOG_CANCEL; // user closed/cancelled: not an error
+                return error.DialogCancelled; // user closed/cancelled: not a failure
             }
             std.debug.print("Error while opening File Dialog {d}\n", .{err});
-            return error.FILE_DIALOG_ERROR;
+            return error.DialogFailed;
         }
 
         const path = std.mem.sliceTo(&filename, 0);

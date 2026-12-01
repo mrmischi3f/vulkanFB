@@ -178,12 +178,12 @@ pub const DebugUi = struct {
             c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
             if (c.ImGui_Button("Add Obj")) {
                 // No `try`: a failed or cancelled dialog must not take the whole frame down
-                if (window.*.openFiles(scene.allocator, "Open GLTF")) |filename| {
+                if (window.openFiles(scene.allocator, "Open GLTF")) |filename| {
                     // The Engine loads it right after the UI is built
                     if (self.modelRequest) |old| scene.allocator.free(old);
                     self.modelRequest = filename;
                 } else |err| switch (err) {
-                    error.FILE_DIALOG_CANCEL => {}, // user closed the dialog: nothing to do
+                    error.DialogCancelled => {}, // user closed the dialog: nothing to do
                     else => std.debug.print("[-] File dialog failed: {s}\n", .{@errorName(err)}),
                 }
             }

@@ -1,6 +1,7 @@
 // Layout must match the vertex input state in pipeline.zig:
-//   location 0 = pos   (offset 0,  R32G32B32_SFLOAT)
-//   location 1 = normal (offset 12, R32G32B32_SFLOAT)   stride = 24
+//   location 0 = pos    (offset 0,  R32G32B32_SFLOAT)
+//   location 1 = normal (offset 12, R32G32B32_SFLOAT)
+//   location 2 = uv     (offset 24, R32G32_SFLOAT)      stride = 32
 pub const Vertex = extern struct {
     pos: [3]f32,
     normal: [3]f32,

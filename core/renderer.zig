@@ -12,8 +12,8 @@ const Pipeline = @import("pipeline.zig").Pipeline;
 const Gui = @import("debug.zig").Gui;
 const matrix = @import("../math/matrix.zig");
 const Buffer = @import("buffer.zig").Buffer;
-const scene_ = @import("scene.zig");
-const Scene = scene_.Scene;
+const Scene = @import("scene.zig").Scene;
+const Lighting = @import("scene.zig").Lighting;
 const UploadContext = @import("texture.zig").UploadContext;
 const Texture = @import("texture.zig").Texture;
 const GpuTimer = @import("gpuTimer.zig").GpuTimer;
@@ -28,8 +28,10 @@ const validationLayers = [_][*:0]const u8{
     "VK_LAYER_KHRONOS_validation",
 };
 
-// One depth format shared by the depth image, the main pipeline and ImGui's pipeline.
-pub const depth_format: c.VkFormat = c.VK_FORMAT_D32_SFLOAT;
+// Formats shared by the swapchain/depth images, the main pipeline and ImGui's pipeline.
+// The swapchain is sRGB: shaders write linear colour and the GPU encodes it on write.
+const swapchain_format: c.VkFormat = c.VK_FORMAT_B8G8R8A8_SRGB;
+const depth_format: c.VkFormat = c.VK_FORMAT_D32_SFLOAT;
 
 /// GPU copy of one object's mesh and texture. gpuMeshes[i] belongs to scene.objects[i].
 const GpuMesh = struct {
@@ -90,23 +92,7 @@ fn debugMessengerCreateInfo() c.VkDebugUtilsMessengerCreateInfoEXT {
     };
 }
 
-const Frame = struct {
-    cmd: c.VkCommandBuffer,
-    imageIndex: u32,
-    slot: *FrameData,
-    target: RenderTarget,
-};
-
-const RenderTarget = struct {
-    colorImage: c.VkImage,
-    colorView: c.VkImageView,
-    depthImage: c.VkImage,
-    depthView: c.VkImageView,
-    extent: c.VkExtent2D,
-};
-
 const VulkanContext = struct {
-    appInfo: c.VkApplicationInfo,
     instance: c.VkInstance,
     surface: c.VkSurfaceKHR,
     surfaceCapabilities: c.VkSurfaceCapabilitiesKHR,
@@ -138,7 +124,7 @@ pub const Renderer = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     context: VulkanContext,
-    window: ?*Window,
+    window: *Window,
     frameFlightCount: usize = 2,
     frameNumber: usize = 0,
     mainShader: ?Shader,
@@ -157,7 +143,6 @@ pub const Renderer = struct {
             .io = io,
             .window = window,
             .context = .{
-                .appInfo = .{}, // zero-initialized: not optional, so it can't be null
                 .instance = null,
                 .surface = null,
                 .surfaceCapabilities = std.mem.zeroes(c.VkSurfaceCapabilitiesKHR),
@@ -212,7 +197,7 @@ pub const Renderer = struct {
         try self.createPipeline();
 
         // The WM_SIZE sent while the window was being created is already satisfied
-        self.window.?.clearResized();
+        self.window.clearResized();
     }
 
     /// Starts the ImGui frame. Build the UI after this, then call drawFrame().
@@ -222,7 +207,7 @@ pub const Renderer = struct {
 
     /// Draws the scene and the UI built since beginUi().
     pub fn drawFrame(self: *Renderer, scene: *const Scene) !void {
-        const win = &self.window.?;
+        const win = self.window;
 
         // beginUi() already started an ImGui frame. If this frame isn't drawn
         // (minimized, swapchain out of date, an error) it must still be ended.
@@ -230,7 +215,7 @@ pub const Renderer = struct {
         defer if (!uiRendered) self.gui.endFrame();
 
         // Minimized: skip the whole frame before touching fences or acquiring
-        if (win.*.isMinimized()) return;
+        if (win.isMinimized()) return;
 
         // Upload meshes added to the scene since the last frame
         try self.syncMeshes(scene);
@@ -263,7 +248,7 @@ pub const Renderer = struct {
         const renderSemaphore = &self.context.renderSemaphores[imageIndex];
         const extent = self.context.surfaceCapabilities.currentExtent;
 
-        // 5. Record the command buffer
+        // 4. Record the command buffer
         const cmd = frame.commandBuffer;
         try check(c.vkResetCommandPool(device, frame.commandPool, 0));
         const beginInfo: c.VkCommandBufferBeginInfo = .{
@@ -332,46 +317,7 @@ pub const Renderer = struct {
         };
         c.vkCmdBeginRendering(cmd, &renderingInfo);
 
-        c.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, self.mainPipeline.?.pipelineHandle);
-
-        // Viewport and scissor are dynamic state: they must be set once per command buffer
-        const viewport: c.VkViewport = .{
-            .x = 0,
-            .y = 0,
-            .width = @floatFromInt(extent.width),
-            .height = @floatFromInt(extent.height),
-            .minDepth = 0,
-            .maxDepth = 1,
-        };
-        c.vkCmdSetViewport(cmd, 0, 1, &viewport);
-        const scissor: c.VkRect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent };
-        c.vkCmdSetScissor(cmd, 0, 1, &scissor);
-
-        // Scene: one draw per object. Layout of the push constants: see Pipeline.
-        const layout = self.mainPipeline.?.layout;
-        const aspect = @as(f32, @floatFromInt(extent.width)) / @as(f32, @floatFromInt(extent.height));
-        const proj = matrix.perspective(scene.camera.fovY, aspect, scene.camera.near, scene.camera.far);
-        const viewProj = matrix.mul(proj, scene.camera.viewMatrix());
-
-        // Same for every object: pushed once, they stay set for all the draws below
-        c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_VERTEX_BIT, Pipeline.viewProjOffset, @sizeOf(matrix.Mat4), &viewProj);
-        // Specular needs the camera position: copy it in rather than storing it in two places
-        var lighting = scene.lighting;
-        lighting.viewPos = scene.camera.position;
-        c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_FRAGMENT_BIT, Pipeline.lightingOffset, @sizeOf(scene_.Lighting), &lighting);
-
-        for (scene.objects.items, self.gpuMeshes.items) |object, *mesh| {
-            const model = object.transform.toMatrix();
-            c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_VERTEX_BIT, Pipeline.modelOffset, @sizeOf(matrix.Mat4), &model);
-            const unlit: u32 = @intFromBool(object.unlit);
-            c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_FRAGMENT_BIT, Pipeline.unlitOffset, @sizeOf(u32), &unlit);
-            c.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &mesh.descriptorSet, 0, null);
-
-            const offset: c.VkDeviceSize = 0;
-            c.vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer.handle, &offset);
-            c.vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.handle, 0, c.VK_INDEX_TYPE_UINT32);
-            c.vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
-        }
+        self.recordScene(cmd, scene, extent);
 
         // ImGui draws on top, still inside the rendering scope
         self.gui.render(cmd);
@@ -395,7 +341,7 @@ pub const Renderer = struct {
         self.gpuTimer.end(cmd, slot);
         try check(c.vkEndCommandBuffer(cmd));
 
-        // 6. Submit: wait for the acquired image, signal render-finished + fence
+        // 5. Submit: wait for the acquired image, signal render-finished + fence
         const cmdInfo: c.VkCommandBufferSubmitInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
             .commandBuffer = cmd,
@@ -421,7 +367,7 @@ pub const Renderer = struct {
         };
         try check(c.vkQueueSubmit2(queue, 1, &submitInfo, frame.renderFence));
 
-        // 7. Present. Also handled by hand so stale swapchains trigger a recreate.
+        // 6. Present. Also handled by hand so stale swapchains trigger a recreate.
         const presentInfo: c.VkPresentInfoKHR = .{
             .sType = c.VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .waitSemaphoreCount = 1,
@@ -434,14 +380,59 @@ pub const Renderer = struct {
 
         self.frameNumber += 1;
 
-        // 8. Recreate AFTER present, never between acquire and submit
+        // 7. Recreate AFTER present, never between acquire and submit
         if (present == c.VK_ERROR_OUT_OF_DATE_KHR or
             present == c.VK_SUBOPTIMAL_KHR or
-            win.*.wasResized())
+            win.wasResized())
         {
             try self.recreateSwapchain();
         } else if (present != c.VK_SUCCESS) {
             return error.PresentFailed;
+        }
+    }
+
+    /// Records the scene into `cmd`: called inside the rendering scope, before ImGui.
+    fn recordScene(self: *Renderer, cmd: c.VkCommandBuffer, scene: *const Scene, extent: c.VkExtent2D) void {
+        const pipeline = self.mainPipeline.?;
+        c.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.pipelineHandle);
+
+        // Viewport and scissor are dynamic state: they must be set once per command buffer
+        const viewport: c.VkViewport = .{
+            .x = 0,
+            .y = 0,
+            .width = @floatFromInt(extent.width),
+            .height = @floatFromInt(extent.height),
+            .minDepth = 0,
+            .maxDepth = 1,
+        };
+        c.vkCmdSetViewport(cmd, 0, 1, &viewport);
+        const scissor: c.VkRect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent };
+        c.vkCmdSetScissor(cmd, 0, 1, &scissor);
+
+        // Scene: one draw per object. Layout of the push constants: see Pipeline.
+        const layout = pipeline.layout;
+        const aspect = @as(f32, @floatFromInt(extent.width)) / @as(f32, @floatFromInt(extent.height));
+        const proj = matrix.perspective(scene.camera.fovY, aspect, scene.camera.near, scene.camera.far);
+        const viewProj = matrix.mul(proj, scene.camera.viewMatrix());
+
+        // Same for every object: pushed once, they stay set for all the draws below
+        c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_VERTEX_BIT, Pipeline.viewProjOffset, @sizeOf(matrix.Mat4), &viewProj);
+        // Specular needs the camera position: copy it in rather than storing it in two places
+        var lighting = scene.lighting;
+        lighting.viewPos = scene.camera.position;
+        c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_FRAGMENT_BIT, Pipeline.lightingOffset, @sizeOf(Lighting), &lighting);
+
+        for (scene.objects.items, self.gpuMeshes.items) |object, *mesh| {
+            const model = object.transform.toMatrix();
+            c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_VERTEX_BIT, Pipeline.modelOffset, @sizeOf(matrix.Mat4), &model);
+            const unlit: u32 = @intFromBool(object.unlit);
+            c.vkCmdPushConstants(cmd, layout, c.VK_SHADER_STAGE_FRAGMENT_BIT, Pipeline.unlitOffset, @sizeOf(u32), &unlit);
+            c.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &mesh.descriptorSet, 0, null);
+
+            const offset: c.VkDeviceSize = 0;
+            c.vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer.handle, &offset);
+            c.vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.handle, 0, c.VK_INDEX_TYPE_UINT32);
+            c.vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
         }
     }
 
@@ -451,7 +442,7 @@ pub const Renderer = struct {
         self.gui.deinit();
 
         for (self.context.frames) |*frame| {
-            frame.clear(self.context.logicalDevice);
+            frame.clean(self.context.logicalDevice);
         }
         self.allocator.free(self.context.frames);
 
@@ -461,7 +452,7 @@ pub const Renderer = struct {
         // Semaphores, image views, depth image, swapchain and their slices
         self.destroySwapchain();
 
-        //Destroying the context used for texture sampling
+        // Texture upload and sampling resources
         const dev = self.context.logicalDevice.deviceHandler;
         c.vkDestroyCommandPool(dev, self.context.textureCommandPool, null);
         self.descriptorAllocator.deinit();
@@ -521,8 +512,8 @@ pub const Renderer = struct {
             .sType = c.VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,
             .flags = 0,
             .pNext = null,
-            .hinstance = self.window.?.instance,
-            .hwnd = self.window.?.hwnd,
+            .hinstance = self.window.instance,
+            .hwnd = self.window.hwnd,
         };
 
         try check(c.vkCreateWin32SurfaceKHR(self.context.instance, &createSurfaceInfo, null, &self.context.surface));
@@ -530,7 +521,6 @@ pub const Renderer = struct {
     }
 
     fn createLogicalDevice(self: *Renderer) !void {
-        // Loking for a graphical queue
         self.context.logicalDevice = try LogicalDevice.init(self.allocator, self.context.physicalDevice, self.context.surface);
         if (self.context.logicalDevice.isInit()) {
             std.debug.print("[*] Logical device created\n", .{});
@@ -594,7 +584,7 @@ pub const Renderer = struct {
         var surfaceCapabilities: c.VkSurfaceCapabilitiesKHR = .{};
         try check(c.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(self.context.physicalDevice.deviceHandler, self.context.surface, &surfaceCapabilities));
         self.context.surfaceCapabilities = surfaceCapabilities;
-        const imageFormat: c.VkFormat = c.VK_FORMAT_B8G8R8A8_SRGB;
+        const imageFormat: c.VkFormat = swapchain_format;
         // One image more than the minimum: with only 2 and FIFO, frames can fall into
         // alternating fast/slow presents (visible judder). maxImageCount 0 = no limit.
         var imageCount = surfaceCapabilities.minImageCount + 1;
@@ -637,7 +627,7 @@ pub const Renderer = struct {
         self.allocator.free(self.context.swapchainImages);
     }
 
-    pub fn recreateSwapchain(self: *Renderer) !void {
+    fn recreateSwapchain(self: *Renderer) !void {
         // Ask the surface directly: this is the source of truth, not WM_SIZE
         var caps: c.VkSurfaceCapabilitiesKHR = .{};
         if (self.context.surface == null) return;
@@ -657,7 +647,7 @@ pub const Renderer = struct {
         try self.createSwapchainImagesViews();
         try self.createDepth(); // must match the new extent
 
-        self.window.?.clearResized();
+        self.window.clearResized();
     }
 
     fn createSwapchainImagesViews(self: *Renderer) !void {
@@ -688,7 +678,7 @@ pub const Renderer = struct {
                 .sType = c.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                 .image = self.context.swapchainImages[index],
                 .viewType = c.VK_IMAGE_VIEW_TYPE_2D,
-                .format = c.VK_FORMAT_B8G8R8A8_SRGB,
+                .format = swapchain_format,
                 .components = componentsInfo,
                 .subresourceRange = resourceRange,
             };
@@ -749,7 +739,7 @@ pub const Renderer = struct {
         return self.gpuTimer.lastMs;
     }
 
-    pub fn getUploadContext(self: Renderer) UploadContext {
+    fn getUploadContext(self: *const Renderer) UploadContext {
         return .{
             .device = self.context.logicalDevice.deviceHandler,
             .pool = self.context.textureCommandPool,
@@ -874,7 +864,7 @@ pub const Renderer = struct {
 
         self.mainPipeline = try Pipeline.init(
             self.context.logicalDevice.deviceHandler,
-            c.VK_FORMAT_B8G8R8A8_SRGB,
+            swapchain_format,
             depth_format,
             self.context.descriptorSetLayout,
             self.mainShader.?,
@@ -883,14 +873,13 @@ pub const Renderer = struct {
 
     fn setupImgui(self: *Renderer) !void {
         try self.gui.init(.{
-            .hwnd = self.window.?.hwnd,
+            .hwnd = self.window.hwnd,
             .instance = self.context.instance,
             .physicalDevice = self.context.physicalDevice.deviceHandler,
             .device = self.context.logicalDevice,
             .imageCount = @intCast(self.context.swapchainImages.len),
-            .colorFormat = c.VK_FORMAT_B8G8R8A8_SRGB,
+            .colorFormat = swapchain_format,
             .depthFormat = depth_format,
-            .allocator = self.allocator,
         });
     }
 };

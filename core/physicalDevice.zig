@@ -7,15 +7,13 @@ pub const PhysicalDeviceError = error{
 };
 
 pub const PhysicalDevice = struct {
-    allocator: std.mem.Allocator,
     deviceHandler: c.VkPhysicalDevice,
     deviceProperties: c.VkPhysicalDeviceProperties,
 
-    pub fn init(alloc: std.mem.Allocator, deviceHandler: c.VkPhysicalDevice) PhysicalDevice {
+    pub fn init(deviceHandler: c.VkPhysicalDevice) PhysicalDevice {
         var properties: c.VkPhysicalDeviceProperties2 = .{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
         c.vkGetPhysicalDeviceProperties2(deviceHandler, &properties);
         return .{
-            .allocator = alloc,
             .deviceHandler = deviceHandler,
             .deviceProperties = properties.properties,
         };
@@ -52,13 +50,15 @@ pub const PhysicalDevices = struct {
             return PhysicalDeviceError.NoPhysicalDevices;
         }
         std.debug.print("Found {d} devices\n", .{deviceCount});
-        self.devices = try self.allocator.alloc(PhysicalDevice, deviceCount);
 
         const deviceHandlers = try self.allocator.alloc(c.VkPhysicalDevice, deviceCount);
         defer self.allocator.free(deviceHandlers);
         try check(c.vkEnumeratePhysicalDevices(instance, &deviceCount, deviceHandlers.ptr));
+
+        // Sized from the second call: the count it returns is the one that's filled in
+        self.devices = try self.allocator.alloc(PhysicalDevice, deviceCount);
         for (deviceHandlers[0..deviceCount], self.devices) |handle, *device| {
-            device.* = PhysicalDevice.init(self.allocator, handle);
+            device.* = PhysicalDevice.init(handle);
         }
     }
 

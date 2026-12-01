@@ -1,3 +1,4 @@
+/// The Windows message numbers (WM_*) the engine turns into Events (see event.zig).
 pub const WindowEvents = enum(c_uint) {
     KEY_DOWN = 0x100,
     KEY_UP = 0x101,
@@ -7,7 +8,7 @@ pub const WindowEvents = enum(c_uint) {
     RIGHT_BUTTON_UP = 0x205,
     _, // non-exhaustive: any other message number is still a valid value
 
-    pub fn retWindowEvent(num: c_uint) WindowEvents {
+    pub fn fromMessageId(num: c_uint) WindowEvents {
         return @fromBackingInt(@intCast(num));
     }
 };

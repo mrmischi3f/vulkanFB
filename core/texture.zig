@@ -25,7 +25,7 @@ pub const Texture = struct {
     pub fn init(ctx: UploadContext, pixels: []const u8, width: u32, height: u32) !Texture {
         std.debug.assert(pixels.len == @as(usize, width) * height * 4);
 
-        // Staging buffer: must be host-visible and mapped (check your Buffer.init does that).
+        // Staging buffer: Buffer.init creates host-visible, mapped memory the CPU can fill
         var staging = try Buffer.init(ctx.vma, pixels, c.VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         defer staging.clean(ctx.vma); // runs after the queue is idle, below
 

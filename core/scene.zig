@@ -138,6 +138,18 @@ pub const Lighting = extern struct {
     shininess: f32, // higher = smaller, sharper highlight
 };
 
+test "Lighting matches the push constant block in frag.glsl" {
+    // GLSL (std430) starts each vec3 on a 16-byte boundary; the float after it fills the gap
+    const expect = std.testing.expectEqual;
+    try expect(@as(usize, 0), @offsetOf(Lighting, "ambientColor"));
+    try expect(@as(usize, 12), @offsetOf(Lighting, "ambientStrength"));
+    try expect(@as(usize, 16), @offsetOf(Lighting, "lightPos"));
+    try expect(@as(usize, 28), @offsetOf(Lighting, "specularStrength"));
+    try expect(@as(usize, 32), @offsetOf(Lighting, "viewPos"));
+    try expect(@as(usize, 44), @offsetOf(Lighting, "shininess"));
+    try expect(@as(usize, 48), @sizeOf(Lighting));
+}
+
 /// Right-handed, Y up. At yaw = pitch = 0 it looks down -Z.
 /// Positive yaw turns left, positive pitch looks up (both in radians).
 pub const Camera = struct {

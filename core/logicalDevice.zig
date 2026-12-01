@@ -12,16 +12,16 @@ pub const LogicalDevice = struct {
         var logicalDevice: LogicalDevice = std.mem.zeroes(LogicalDevice);
 
         var queueFamilyCount: u32 = 0;
-        c.vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice.deviceHandler, &queueFamilyCount, null);
+        c.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.deviceHandler, &queueFamilyCount, null);
         const queueFamilies = try allocator.alloc(c.VkQueueFamilyProperties, queueFamilyCount);
         defer allocator.free(queueFamilies);
         c.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.deviceHandler, &queueFamilyCount, queueFamilies.ptr);
+        // One queue family that can both draw and present to the window
         const queueFamily: u32 = for (queueFamilies, 0..) |family, i| {
             var presentSupport: c.VkBool32 = c.VK_FALSE;
             try check(c.vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice.deviceHandler, @intCast(i), surface, &presentSupport));
             if (family.queueFlags & c.VK_QUEUE_GRAPHICS_BIT != 0 and presentSupport == c.VK_TRUE) break @intCast(i);
         } else return error.NoGraphicsQueue;
-        // Saving the queue index
         logicalDevice.queueFamilyIndex = queueFamily;
 
         const qfpriorities: f32 = 1.0;
@@ -32,7 +32,6 @@ pub const LogicalDevice = struct {
             .pQueuePriorities = &qfpriorities,
         };
 
-        // Create the logical device!!!!
         const deviceExtensions = [_][*:0]const u8{
             c.VK_KHR_SWAPCHAIN_EXTENSION_NAME,
         };
@@ -70,7 +69,6 @@ pub const LogicalDevice = struct {
             &logicalDevice.deviceHandler,
         ));
 
-        // Getting the Device Queue
         c.vkGetDeviceQueue(logicalDevice.deviceHandler, logicalDevice.queueFamilyIndex, 0, &logicalDevice.deviceQueue);
         return logicalDevice;
     }
