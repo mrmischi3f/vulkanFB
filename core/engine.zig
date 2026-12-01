@@ -38,14 +38,15 @@ pub const Engine = struct {
         try self.renderer.initialize();
         // Geometry only goes into the scene; the renderer uploads it on the first frame
         //self.cube = try self.scene.constructObject("Cube", &vertex.cube_vertices, &vertex.cube_indices);
-        const model = try modelLoader.loadModel(self.allocator, "models/duck/Duck.gltf");
-        errdefer model.deinit(self.allocator); // in case addObject fails
-        _ = try self.scene.addObject(.{
-            .name = "Duck",
-            .mesh = model.mesh,
-            .texture = model.baseColor,
-            .transform = .default,
-        });
+        _ = try self.addModelFromFile("models/duck/Duck.gltf");
+    }
+
+    /// Loads a .gltf/.glb and adds it to the scene, named after the file ("Duck.gltf" -> "Duck").
+    /// The renderer uploads it to the GPU on the next frame.
+    pub fn addModelFromFile(self: *Engine, path: [:0]const u8) !ObjectId {
+        const model = try modelLoader.loadModel(self.allocator, path);
+        errdefer model.deinit(self.allocator); // addObject only takes ownership on success
+        return self.scene.addObject(std.fs.path.stem(path), model.mesh, model.baseColor, .default);
     }
 
     pub fn render(self: *Engine) !void {
@@ -55,6 +56,16 @@ pub const Engine = struct {
         // UI is built between beginUi() and drawFrame()
         self.renderer.beginUi();
         try self.debugUi.draw(&self.scene, &self.cameraController, self.window.?, dt, self.renderer.gpuFrameMs());
+
+        // "Add Obj" picked a file: load it now. A bad file is reported, not fatal.
+        if (self.debugUi.takeModelRequest()) |path| {
+            defer self.allocator.free(path);
+            if (self.addModelFromFile(path)) |_| {
+                std.debug.print("[*] Added {s}\n", .{path});
+            } else |err| {
+                std.debug.print("[-] Could not load {s}: {s}\n", .{ path, @errorName(err) });
+            }
+        }
         try self.renderer.drawFrame(&self.scene);
         self.frameNumber += 1;
     }

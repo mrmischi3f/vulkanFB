@@ -59,7 +59,7 @@ pub const Transform = struct {
 
 /// One thing to draw: its geometry and where it is.
 pub const Object = struct {
-    name: [:0]const u8, // zero-terminated so it can go straight to ImGui
+    name: [:0]const u8, // owned by the scene (addObject copies it); zero-terminated for ImGui
     mesh: Mesh,
     texture: ?Image = null, // base colour; null draws plain white
     transform: Transform,
@@ -131,6 +131,7 @@ pub const Scene = struct {
 
     pub fn deinit(self: *Scene) void {
         for (self.objects.items) |object| {
+            self.allocator.free(object.name);
             object.mesh.deinit(self.allocator);
             if (object.texture) |image| image.deinit(self.allocator);
         }
@@ -138,22 +139,26 @@ pub const Scene = struct {
     }
 
     /// Copies the geometry, so the caller's slices don't need to outlive the scene.
-    pub fn constructObject(self: *Scene, name: [:0]const u8, vertices: []const Vertex, indices: []const u32) !ObjectId {
+    pub fn constructObject(self: *Scene, name: []const u8, vertices: []const Vertex, indices: []const u32) !ObjectId {
         const ownedVertices = try self.allocator.dupe(Vertex, vertices);
         errdefer self.allocator.free(ownedVertices);
         const ownedIndices = try self.allocator.dupe(u32, indices);
         errdefer self.allocator.free(ownedIndices);
 
-        return self.addObject(.{
-            .name = name,
-            .mesh = .{ .vertices = ownedVertices, .indices = ownedIndices },
-            .transform = .default,
-        });
+        return self.addObject(name, .{ .vertices = ownedVertices, .indices = ownedIndices }, null, .default);
     }
 
-    /// Takes ownership of obj.mesh and obj.texture (they must come from self.allocator).
-    pub fn addObject(self: *Scene, obj: Object) !ObjectId {
-        try self.objects.append(self.allocator, obj);
+    /// Copies `name`. Takes ownership of `mesh` and `texture` (they must come from
+    /// self.allocator) only on success: if this returns an error, the caller still owns them.
+    pub fn addObject(self: *Scene, name: []const u8, mesh: Mesh, texture: ?Image, transform: Transform) !ObjectId {
+        const ownedName = try self.allocator.dupeSentinel(u8, name, 0);
+        errdefer self.allocator.free(ownedName);
+        try self.objects.append(self.allocator, .{
+            .name = ownedName,
+            .mesh = mesh,
+            .texture = texture,
+            .transform = transform,
+        });
         return self.objects.items.len - 1;
     }
 

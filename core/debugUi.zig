@@ -15,6 +15,15 @@ pub const DebugUi = struct {
     frameTimes: [120]f32 = @splat(0),
     frameTimeIndex: usize = 0,
     gpuTimes: [120]f32 = @splat(0),
+    // Path picked with "Add Obj", waiting for the Engine to load it (see takeModelRequest)
+    modelRequest: ?[:0]u8 = null,
+
+    /// The file the user picked with "Add Obj" this frame, if any. The caller owns it
+    /// (allocated with the scene's allocator) and must free it.
+    pub fn takeModelRequest(self: *DebugUi) ?[:0]u8 {
+        defer self.modelRequest = null;
+        return self.modelRequest;
+    }
 
     fn showPerformance(self: *DebugUi, dt: f32, gpuMs: ?f32) void {
         self.frameTimes[self.frameTimeIndex] = dt * 1000.0;
@@ -110,8 +119,9 @@ pub const DebugUi = struct {
             if (c.ImGui_Button("Add Obj")) {
                 // No `try`: a failed or cancelled dialog must not take the whole frame down
                 if (window.*.openFiles(scene.allocator, "Open GLTF")) |filename| {
-                    defer scene.allocator.free(filename);
-                    std.debug.print("Opened: {s}\n", .{filename});
+                    // The Engine loads it right after the UI is built
+                    if (self.modelRequest) |old| scene.allocator.free(old);
+                    self.modelRequest = filename;
                 } else |err| switch (err) {
                     error.FILE_DIALOG_CANCEL => {}, // user closed the dialog: nothing to do
                     else => std.debug.print("[-] File dialog failed: {s}\n", .{@errorName(err)}),
