@@ -2,6 +2,7 @@ const std = @import("std");
 const matrix = @import("../math/matrix.zig");
 const Vertex = @import("vertex.zig").Vertex;
 const Vec3 = @import("../math/vector.zig").Vec3;
+const Vec4 = @import("../math/vector.zig").Vec4;
 
 // The scene is plain data: no Vulkan in here. The Renderer reads it every frame
 // and uploads the mesh of any object it hasn't seen yet.
@@ -118,17 +119,13 @@ test "Transform.fromMatrix undoes toMatrix" {
 }
 
 pub const Material = struct {
-    ambient: Vec3,
-    _pad0: f32 = 0,
-    diffuse: Vec3,
-    _pad1: f32 = 0,
+    albedo: Vec4,
     specular: Vec3,
     shininess: f32,
 
     pub const default: Material = .{
-        .ambient = Vec3.init(1.0, 1.0, 1.0),
-        .diffuse = Vec3.init(1.0, 1.0, 1.0),
-        .specular = Vec3.init(0.5, 0.5, 0.5),
+        .albedo = Vec4.init(1, 1, 1, 1),
+        .specular = Vec3.init(0, 0, 0),
         .shininess = 32,
     };
 };

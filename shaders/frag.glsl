@@ -15,17 +15,16 @@ layout(location = 0) out vec4 outColor;
 
 layout(set = 0, binding = 0) uniform sampler2D baseColor;
 layout(set = 0, binding = 1) uniform Material {
-    vec3 ambient;     // offset 0
-    vec3 diffuse;     // offset 16
+    vec4 albedo;
     vec3 specular;    // offset 32
     float shininess;  // offset 44 (packs into specular's slot)
 } objMaterial;
 
 void main() {
-    vec4 tex = texture(baseColor, vUV);
+    vec4 base = texture(baseColor, vUV) * objMaterial.albedo;
     // Unlit objects (the light's marker) show their texture at full brightness
     if (pc.unlit != 0u) {
-        outColor = vec4(tex.rgb, 1.0);
+        outColor = vec4(base.rgb, 1.0);
         return;
     }
 
@@ -41,11 +40,8 @@ void main() {
     if (diff == 0.0) spec = 0.0;
 
     // Scene light settings (push constants) times this object's material colors
-    vec3 ambient  = pc.ambientStrength * pc.ambientColor * objMaterial.ambient;
-    vec3 diffuse  = diff * objMaterial.diffuse;
+    vec3 ambient  = pc.ambientStrength * pc.ambientColor;
     vec3 specular = pc.specularStrength * spec * objMaterial.specular;
-
-    // The texture tints ambient and diffuse; the highlight is reflected light, so it isn't tinted
-    vec3 color = tex.rgb * (ambient + diffuse) + specular;
-    outColor = vec4(color, tex.a);
+    vec3 color = base.rgb * (ambient + diff) + specular;
+    outColor = vec4(color, base.a);
 }

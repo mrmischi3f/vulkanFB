@@ -115,8 +115,7 @@ pub const DebugUi = struct {
         _ = self;
         var changed = false;
         c.ImGui_Text("Material");
-        changed = c.ImGui_ColorEdit3("Ambient", &m.ambient.x, 0) or changed;
-        changed = c.ImGui_ColorEdit3("Diffuse", &m.diffuse.x, 0) or changed;
+        changed = c.ImGui_ColorEdit4("Albedo", &m.albedo.x, 0) or changed;
         changed = c.ImGui_ColorEdit3("Specular", &m.specular.x, 0) or changed;
         // Logarithmic: the interesting range is 2..256
         changed = c.ImGui_SliderFloatEx("Shininess", &m.shininess, 2.0, 256.0, "%.0f", c.ImGuiSliderFlags_Logarithmic) or changed;
