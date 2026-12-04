@@ -155,7 +155,7 @@ pub const Lighting = extern struct {
 /// Right-handed, Y up. At yaw = pitch = 0 it looks down -Z.
 /// Positive yaw turns left, positive pitch looks up (both in radians).
 pub const Camera = struct {
-    position: [3]f32 = .{ 0, 0, 5 },
+    position: [3]f32 = .{ 0, 2, 5 },
     yaw: f32 = 0,
     pitch: f32 = 0,
     fovY: f32 = std.math.degreesToRadians(60.0),
