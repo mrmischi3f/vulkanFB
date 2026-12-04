@@ -119,15 +119,17 @@ test "Transform.fromMatrix undoes toMatrix" {
 
 pub const Material = struct {
     ambient: Vec3,
+    _pad0: f32 = 0,
     diffuse: Vec3,
+    _pad1: f32 = 0,
     specular: Vec3,
-    shininness: f32,
+    shininess: f32,
 
     pub const default: Material = .{
         .ambient = Vec3.init(1.0, 1.0, 1.0),
-        .diffuse = Vec3.init(0.5, 0.5, 0.5),
-        .specular = Vec3.init(0.1, 0.1, 0.1),
-        .shininness = 0.1,
+        .diffuse = Vec3.init(1.0, 1.0, 1.0),
+        .specular = Vec3.init(0.5, 0.5, 0.5),
+        .shininess = 32,
     };
 };
 
@@ -136,6 +138,7 @@ pub const Object = struct {
     name: [:0]const u8, // owned by the scene (addObject copies it); zero-terminated for ImGui
     mesh: Mesh,
     material: Material,
+    materialDirty: bool = false,
     texture: ?Image = null, // base colour; null draws plain white
     transform: Transform,
     unlit: bool = false, // drawn at full brightness, ignoring the lights (e.g. the light's own marker)

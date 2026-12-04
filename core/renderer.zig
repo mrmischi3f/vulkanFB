@@ -37,6 +37,7 @@ const GpuMesh = struct {
     indexBuffer: Buffer,
     indexCount: u32,
     materialUbo: Buffer,
+    material: scene_.Material,
     texture: ?Texture, // null: the descriptor set points at the renderer's white texture
     descriptorSet: c.VkDescriptorSet, // freed with the descriptor pool
 };
@@ -236,6 +237,7 @@ pub const Renderer = struct {
 
         // Upload meshes added to the scene since the last frame
         try self.syncMeshes(scene);
+        try self.syncMaterials(scene);
 
         const slot: u32 = @intCast(self.frameNumber % self.frameFlightCount);
         const frame = &self.context.frames[slot];
@@ -831,7 +833,8 @@ pub const Renderer = struct {
             errdefer vertexBuffer.clean(self.context.vmaAlloc);
             var indexBuffer = try Buffer.init(self.context.vmaAlloc, std.mem.sliceAsBytes(mesh.indices), c.VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
             errdefer indexBuffer.clean(self.context.vmaAlloc);
-            const materialBuffer = try Buffer.init(self.context.vmaAlloc, std.mem.asBytes(&object.material), c.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            var materialBuffer = try Buffer.init(self.context.vmaAlloc, std.mem.asBytes(&object.material), c.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            errdefer materialBuffer.clean(self.context.vmaAlloc);
 
             var texture: ?Texture = null;
             if (object.texture) |image| {
@@ -880,10 +883,27 @@ pub const Renderer = struct {
                 .indexBuffer = indexBuffer,
                 .indexCount = @intCast(mesh.indices.len),
                 .materialUbo = materialBuffer,
+                .material = object.material,
                 .texture = texture,
                 .descriptorSet = descriptorSet,
             });
             std.debug.print("[*] Mesh uploaded ({d} vertices)\n", .{mesh.vertices.len});
+        }
+    }
+
+    fn syncMaterials(self: *Renderer, scene: *const Scene) !void {
+        var waited = false;
+        for (scene.objects.items, self.gpuMeshes.items) |*object, *mesh| {
+            const bytes = std.mem.asBytes(&object.material);
+            if (std.mem.eql(u8, bytes, std.mem.asBytes(&mesh.material))) continue;
+
+            // The other frame in flight may still be reading the old values
+            if (!waited) {
+                try check(c.vkDeviceWaitIdle(self.context.logicalDevice.deviceHandler));
+                waited = true;
+            }
+            try check(c.vmaCopyMemoryToAllocation(self.context.vmaAlloc, bytes.ptr, mesh.materialUbo.alloc, 0, bytes.len));
+            mesh.material = object.material;
         }
     }
 
