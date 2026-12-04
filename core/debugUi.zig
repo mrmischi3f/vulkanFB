@@ -213,7 +213,7 @@ pub const DebugUi = struct {
             _ = c.ImGui_DragFloat3Ex("Light Pos", &scene.lighting.lightPos, 0.05, 0, 0, "%.2f", 0);
             _ = c.ImGui_SliderFloatEx("Specular", &scene.lighting.specularStrength, 0.0, 2.0, "%.2f", 0);
             // Logarithmic: the interesting range is 2..256, linear would cram it into the left edge
-            _ = c.ImGui_SliderFloatEx("Shininess", &scene.lighting.shininess, 2.0, 256.0, "%.0f", c.ImGuiSliderFlags_Logarithmic);
+            //_ = c.ImGui_SliderFloatEx("Shininess", &scene.lighting.shininess, 2.0, 256.0, "%.0f", c.ImGuiSliderFlags_Logarithmic);
             c.ImGui_TreePop();
         }
         c.ImGui_End();

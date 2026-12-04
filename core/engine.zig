@@ -6,6 +6,7 @@ const CameraController = @import("cameraController.zig").CameraController;
 const DebugUi = @import("debugUi.zig").DebugUi;
 const scene_ = @import("scene.zig");
 const Scene = scene_.Scene;
+const Material = scene_.Material;
 const ObjectId = scene_.ObjectId;
 const vertex = @import("vertex.zig");
 const matrix = @import("../math/matrix.zig");
@@ -65,7 +66,7 @@ pub const Engine = struct {
     pub fn addModelFromFile(self: *Engine, path: [:0]const u8) !ObjectId {
         const model = try modelLoader.loadModel(self.allocator, path);
         errdefer model.deinit(self.allocator); // addObject only takes ownership on success
-        return self.scene.addObject(std.fs.path.stem(path), model.mesh, model.baseColor, .default);
+        return self.scene.addObject(std.fs.path.stem(path), model.mesh, .default, model.baseColor, .default);
     }
 
     pub fn render(self: *Engine) !void {

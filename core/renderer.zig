@@ -36,6 +36,7 @@ const GpuMesh = struct {
     vertexBuffer: Buffer,
     indexBuffer: Buffer,
     indexCount: u32,
+    materialUbo: Buffer,
     texture: ?Texture, // null: the descriptor set points at the renderer's white texture
     descriptorSet: c.VkDescriptorSet, // freed with the descriptor pool
 };
@@ -130,6 +131,7 @@ const VulkanContext = struct {
 // Each object's descriptor set holds one combined image sampler (its texture)
 const objectSetRatios = [_]PoolRatio{
     .{ .type = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .perSet = 1 },
+    .{ .type = c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .perSet = 1 },
 };
 
 /// Everything Vulkan: device, swapchain, frames, pipeline, ImGui and the GPU copies
@@ -473,6 +475,7 @@ pub const Renderer = struct {
         for (self.gpuMeshes.items) |*mesh| {
             mesh.vertexBuffer.clean(self.context.vmaAlloc);
             mesh.indexBuffer.clean(self.context.vmaAlloc);
+            mesh.materialUbo.clean(self.context.vmaAlloc);
             if (mesh.texture) |*texture| texture.clean(dev, self.context.vmaAlloc);
         }
         self.gpuMeshes.deinit(self.allocator);
@@ -724,16 +727,24 @@ pub const Renderer = struct {
         };
         try check(c.vkCreateSampler(dev, &samplerInfo, null, &self.context.sampler));
 
-        const binding: c.VkDescriptorSetLayoutBinding = .{
-            .binding = 0,
-            .descriptorType = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            .descriptorCount = 1,
-            .stageFlags = c.VK_SHADER_STAGE_FRAGMENT_BIT,
+        const bindings = [_]c.VkDescriptorSetLayoutBinding{
+            .{
+                .binding = 0,
+                .descriptorType = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .descriptorCount = 1,
+                .stageFlags = c.VK_SHADER_STAGE_FRAGMENT_BIT,
+            },
+            .{
+                .binding = 1,
+                .descriptorType = c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                .descriptorCount = 1,
+                .stageFlags = c.VK_SHADER_STAGE_FRAGMENT_BIT,
+            },
         };
         const layoutInfo: c.VkDescriptorSetLayoutCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount = 1,
-            .pBindings = &binding,
+            .bindingCount = bindings.len,
+            .pBindings = &bindings,
         };
         try check(c.vkCreateDescriptorSetLayout(dev, &layoutInfo, null, &self.context.descriptorSetLayout));
 
@@ -820,6 +831,7 @@ pub const Renderer = struct {
             errdefer vertexBuffer.clean(self.context.vmaAlloc);
             var indexBuffer = try Buffer.init(self.context.vmaAlloc, std.mem.sliceAsBytes(mesh.indices), c.VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
             errdefer indexBuffer.clean(self.context.vmaAlloc);
+            const materialBuffer = try Buffer.init(self.context.vmaAlloc, std.mem.asBytes(&object.material), c.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
 
             var texture: ?Texture = null;
             if (object.texture) |image| {
@@ -836,20 +848,38 @@ pub const Renderer = struct {
                 .imageView = view,
                 .imageLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             };
-            const write: c.VkWriteDescriptorSet = .{
-                .sType = c.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                .dstSet = descriptorSet,
-                .dstBinding = 0,
-                .descriptorCount = 1,
-                .descriptorType = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .pImageInfo = &imageInfo,
+
+            const materialInfo: c.VkDescriptorBufferInfo = .{
+                .buffer = materialBuffer.handle,
+                .offset = 0,
+                .range = @sizeOf(@TypeOf(object.material)),
             };
-            c.vkUpdateDescriptorSets(dev, 1, &write, 0, null);
+
+            const write = [_]c.VkWriteDescriptorSet{
+                .{
+                    .sType = c.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                    .dstSet = descriptorSet,
+                    .dstBinding = 0,
+                    .descriptorCount = 1,
+                    .descriptorType = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                    .pImageInfo = &imageInfo,
+                },
+                .{
+                    .sType = c.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                    .dstSet = descriptorSet,
+                    .dstBinding = 1,
+                    .descriptorCount = 1,
+                    .descriptorType = c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                    .pBufferInfo = &materialInfo,
+                },
+            };
+            c.vkUpdateDescriptorSets(dev, write.len, &write, 0, null);
 
             try self.gpuMeshes.append(self.allocator, .{
                 .vertexBuffer = vertexBuffer,
                 .indexBuffer = indexBuffer,
                 .indexCount = @intCast(mesh.indices.len),
+                .materialUbo = materialBuffer,
                 .texture = texture,
                 .descriptorSet = descriptorSet,
             });

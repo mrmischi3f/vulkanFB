@@ -37,6 +37,7 @@ pub const Gui = struct {
             .{ .type = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 100 },
             .{ .type = c.VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 100 },
             .{ .type = c.VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = 100 },
+            .{ .type = c.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 100 },
         };
         const poolInfo: c.VkDescriptorPoolCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
