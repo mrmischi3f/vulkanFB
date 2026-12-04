@@ -6,13 +6,16 @@ const Transform = @import("scene.zig").Transform;
 const Material = @import("scene.zig").Material;
 const matrix = @import("../math/matrix.zig");
 const Vec3 = @import("../math/vector.zig").Vec3;
+const Event = @import("events/event.zig").Event;
 const CameraController = @import("cameraController.zig").CameraController;
 const Window = @import("../window.zig").Window;
+const Ray = @import("aabb.zig").Ray;
 
 /// The debug windows and the input questions about them. Owned by the Engine so it
 /// can reach anything (scene, camera controller, ...); the Vulkan/Win32 side of
 /// ImGui lives in the Renderer (debug.zig).
 /// Frame order: Renderer.beginUi() -> DebugUi.draw() -> Renderer.drawFrame().
+///
 pub const DebugUi = struct {
     // Recent frame times in ms, a ring buffer for the graph
     frameTimes: [120]f32 = @splat(0),
@@ -25,6 +28,9 @@ pub const DebugUi = struct {
     gizmoOperation: c.GizmoOperation = c.GIZMO_TRANSLATE,
     gizmoLocal: bool = false,
     gizmoDrawn: bool = false, // last frame had a gizmo on screen
+
+    windowPtr: ?*Window = null,
+    scenePtr: ?*Scene = null,
 
     /// The file the user picked with "Add Obj" this frame, if any. The caller owns it
     /// (allocated with the scene's allocator) and must free it.
@@ -237,5 +243,59 @@ pub const DebugUi = struct {
         c.ImGui_End();
 
         self.drawGizmo(scene);
+    }
+
+    fn mouseRay(self: *DebugUi, mouseX: f32, mouseY: f32) Ray {
+        const width = @as(f32, @floatFromInt(self.windowPtr.?.width));
+        const height = @as(f32, @floatFromInt(self.windowPtr.?.height));
+        const camera = self.scenePtr.?.camera;
+
+        const ndcX = 2.0 * mouseX / width - 1.0;
+        const ndcY = 1.0 - 2.0 * mouseY / height;
+        const tanHalf = @tan(camera.fovY * 0.5);
+
+        const forward = Vec3.fromArray(camera.forward());
+        const right = Vec3.fromArray(camera.right());
+        const up = right.cross(forward);
+
+        const dir = forward
+            .addScaled(right, ndcX * tanHalf * (width / height))
+            .addScaled(up, ndcY * tanHalf)
+            .normalize();
+        return .{ .origin = Vec3.fromArray(camera.position), .dir = dir };
+    }
+
+    fn pick(self: *DebugUi, ray: Ray) ?usize {
+        const scene = self.scenePtr.?;
+        var best: ?usize = null;
+        var bestT = std.math.inf(f32);
+        for (scene.objects.items, 0..) |object, i| {
+            const box = object.bounds.transform(object.transform.toMatrix());
+            if (box.intersectRay(ray)) |t| {
+                if (t < bestT) {
+                    bestT = t;
+                    best = i;
+                }
+            }
+        }
+        return best;
+    }
+
+    pub fn handleEvent(self: *DebugUi, event: Event) bool {
+        switch (event) {
+            .left_button_down => |pos| {
+                const ray = self.mouseRay(@floatFromInt(pos.x), @floatFromInt(pos.y));
+                const objectId = self.pick(ray);
+                if (objectId != null) {
+                    self.selected = objectId;
+                } else {
+                    self.selected = null;
+                }
+                return true;
+            },
+            else => {
+                return false;
+            },
+        }
     }
 };

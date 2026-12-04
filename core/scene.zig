@@ -1,6 +1,7 @@
 const std = @import("std");
 const matrix = @import("../math/matrix.zig");
 const Vertex = @import("vertex.zig").Vertex;
+const AABB = @import("aabb.zig").Aabb;
 const Vec3 = @import("../math/vector.zig").Vec3;
 const Vec4 = @import("../math/vector.zig").Vec4;
 
@@ -135,6 +136,7 @@ pub const Object = struct {
     name: [:0]const u8, // owned by the scene (addObject copies it); zero-terminated for ImGui
     mesh: Mesh,
     material: Material,
+    bounds: AABB = .empty,
     materialDirty: bool = false,
     texture: ?Image = null, // base colour; null draws plain white
     transform: Transform,
@@ -227,13 +229,19 @@ pub const Scene = struct {
     pub fn addObject(self: *Scene, name: []const u8, mesh: Mesh, material: Material, texture: ?Image, transform: Transform) !ObjectId {
         const ownedName = try self.allocator.dupeSentinel(u8, name, 0);
         errdefer self.allocator.free(ownedName);
-        try self.objects.append(self.allocator, .{
+        var object = Object{
             .name = ownedName,
             .mesh = mesh,
             .material = material,
             .texture = texture,
             .transform = transform,
-        });
+        };
+
+        var bounds = AABB.empty;
+        for (object.mesh.vertices) |v| bounds = bounds.expand(Vec3.fromArray(v.pos));
+        object.bounds = bounds;
+
+        try self.objects.append(self.allocator, object);
         return self.objects.items.len - 1;
     }
 

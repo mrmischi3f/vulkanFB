@@ -103,6 +103,14 @@ pub const Vec3 = extern struct {
         return a.sub(normal.scale(2.0 * a.dot(normal)));
     }
 
+    pub fn min(a: Vec3, b: Vec3) Vec3 {
+        return .{ .x = @min(a.x, b.x), .y = @min(a.y, b.y), .z = @min(a.z, b.z) };
+    }
+
+    pub fn max(a: Vec3, b: Vec3) Vec3 {
+        return .{ .x = @max(a.x, b.x), .y = @max(a.y, b.y), .z = @max(a.z, b.z) };
+    }
+
     // ---- comparison ----
 
     pub fn eql(a: Vec3, b: Vec3) bool {

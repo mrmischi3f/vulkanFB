@@ -47,6 +47,9 @@ pub const Engine = struct {
         cube.transform.position = Vec3.fromArray(self.scene.lighting.lightPos);
         cube.transform.scale = Vec3.splat(0.1); // the cube spans -1..1, so 0.2 units wide
         cube.unlit = true; // the light sits inside it: lit normally, every face would be dark
+
+        self.debugUi.windowPtr = self.window.?;
+        self.debugUi.scenePtr = &self.scene;
     }
 
     /// The light cube and lighting.lightPos are the same point. During the UI the gizmo can
@@ -113,7 +116,10 @@ pub const Engine = struct {
             return;
         }
 
-        // 3. Camera
+        // 4. Send to DebugUI
+        _ = self.debugUi.handleEvent(event);
+
+        // 4. Camera
         if (self.cameraController.handleEvent(event)) return;
 
         // Nobody used it (mouse moves are too frequent to log)
