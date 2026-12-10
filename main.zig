@@ -8,7 +8,7 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
     const allocator = gpa.allocator();
-    var window = Window.init(allocator, 1280, 720, "Vulkan Stuff");
+    var window = Window.init(allocator, 1920, 1080, "Vulkan Stuff");
     try window.create();
     defer window.close();
 

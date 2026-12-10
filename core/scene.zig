@@ -1,7 +1,9 @@
 const std = @import("std");
 const matrix = @import("../math/matrix.zig");
 const Vertex = @import("vertex.zig").Vertex;
+const AABB = @import("aabb.zig").Aabb;
 const Vec3 = @import("../math/vector.zig").Vec3;
+const Vec4 = @import("../math/vector.zig").Vec4;
 
 // The scene is plain data: no Vulkan in here. The Renderer reads it every frame
 // and uploads the mesh of any object it hasn't seen yet.
@@ -117,10 +119,25 @@ test "Transform.fromMatrix undoes toMatrix" {
     }
 }
 
+pub const Material = struct {
+    albedo: Vec4,
+    specular: Vec3,
+    shininess: f32,
+
+    pub const default: Material = .{
+        .albedo = Vec4.init(1, 1, 1, 1),
+        .specular = Vec3.init(0, 0, 0),
+        .shininess = 32,
+    };
+};
+
 /// One thing to draw: its geometry and where it is.
 pub const Object = struct {
     name: [:0]const u8, // owned by the scene (addObject copies it); zero-terminated for ImGui
     mesh: Mesh,
+    material: Material,
+    bounds: AABB = .empty,
+    materialDirty: bool = false,
     texture: ?Image = null, // base colour; null draws plain white
     transform: Transform,
     unlit: bool = false, // drawn at full brightness, ignoring the lights (e.g. the light's own marker)
@@ -135,7 +152,6 @@ pub const Lighting = extern struct {
     lightPos: [3]f32,
     specularStrength: f32,
     viewPos: [3]f32, // camera position: filled in by the renderer every frame
-    shininess: f32, // higher = smaller, sharper highlight
 };
 
 test "Lighting matches the push constant block in frag.glsl" {
@@ -153,7 +169,7 @@ test "Lighting matches the push constant block in frag.glsl" {
 /// Right-handed, Y up. At yaw = pitch = 0 it looks down -Z.
 /// Positive yaw turns left, positive pitch looks up (both in radians).
 pub const Camera = struct {
-    position: [3]f32 = .{ 0, 0, 5 },
+    position: [3]f32 = .{ 0, 2, 5 },
     yaw: f32 = 0,
     pitch: f32 = 0,
     fovY: f32 = std.math.degreesToRadians(60.0),
@@ -195,7 +211,6 @@ pub const Scene = struct {
         .lightPos = .{ 2.0, 3.0, 3.0 },
         .specularStrength = 0.5,
         .viewPos = .{ 0, 0, 0 },
-        .shininess = 32.0,
     },
 
     pub fn init(alloc: std.mem.Allocator) Scene {
@@ -218,20 +233,27 @@ pub const Scene = struct {
         const ownedIndices = try self.allocator.dupe(u32, indices);
         errdefer self.allocator.free(ownedIndices);
 
-        return self.addObject(name, .{ .vertices = ownedVertices, .indices = ownedIndices }, null, .default);
+        return self.addObject(name, .{ .vertices = ownedVertices, .indices = ownedIndices }, .default, null, .default);
     }
 
     /// Copies `name`. Takes ownership of `mesh` and `texture` (they must come from
     /// self.allocator) only on success: if this returns an error, the caller still owns them.
-    pub fn addObject(self: *Scene, name: []const u8, mesh: Mesh, texture: ?Image, transform: Transform) !ObjectId {
+    pub fn addObject(self: *Scene, name: []const u8, mesh: Mesh, material: Material, texture: ?Image, transform: Transform) !ObjectId {
         const ownedName = try self.allocator.dupeSentinel(u8, name, 0);
         errdefer self.allocator.free(ownedName);
-        try self.objects.append(self.allocator, .{
+        var object = Object{
             .name = ownedName,
             .mesh = mesh,
+            .material = material,
             .texture = texture,
             .transform = transform,
-        });
+        };
+
+        var bounds = AABB.empty;
+        for (object.mesh.vertices) |v| bounds = bounds.expand(Vec3.fromArray(v.pos));
+        object.bounds = bounds;
+
+        try self.objects.append(self.allocator, object);
         return self.objects.items.len - 1;
     }
 

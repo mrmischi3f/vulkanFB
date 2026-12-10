@@ -3,15 +3,19 @@ const c = @import("c");
 const Scene = @import("scene.zig").Scene;
 const Object = @import("scene.zig").Object;
 const Transform = @import("scene.zig").Transform;
+const Material = @import("scene.zig").Material;
 const matrix = @import("../math/matrix.zig");
 const Vec3 = @import("../math/vector.zig").Vec3;
+const Event = @import("events/event.zig").Event;
 const CameraController = @import("cameraController.zig").CameraController;
 const Window = @import("../window.zig").Window;
+const Ray = @import("aabb.zig").Ray;
 
 /// The debug windows and the input questions about them. Owned by the Engine so it
 /// can reach anything (scene, camera controller, ...); the Vulkan/Win32 side of
 /// ImGui lives in the Renderer (debug.zig).
 /// Frame order: Renderer.beginUi() -> DebugUi.draw() -> Renderer.drawFrame().
+///
 pub const DebugUi = struct {
     // Recent frame times in ms, a ring buffer for the graph
     frameTimes: [120]f32 = @splat(0),
@@ -24,6 +28,9 @@ pub const DebugUi = struct {
     gizmoOperation: c.GizmoOperation = c.GIZMO_TRANSLATE,
     gizmoLocal: bool = false,
     gizmoDrawn: bool = false, // last frame had a gizmo on screen
+
+    windowPtr: ?*Window = null,
+    scenePtr: ?*Scene = null,
 
     /// The file the user picked with "Add Obj" this frame, if any. The caller owns it
     /// (allocated with the scene's allocator) and must free it.
@@ -87,21 +94,38 @@ pub const DebugUi = struct {
         // Clicking the name selects the object for the gizmo
         if (c.ImGui_IsItemClicked()) self.selected = index;
         if (open) {
-            const t = &obj.transform;
-            // Vec3 is an extern struct (3 packed floats), so &v.x is a float[3] for ImGui
-            _ = c.ImGui_DragFloat3Ex("Position", &t.position.x, 0.05, 0, 0, "%.2f", 0);
-
-            // Stored in radians, edited in degrees
-            var degrees = t.rotation.toArray();
-            for (&degrees) |*d| d.* = std.math.radiansToDegrees(d.*);
-            if (c.ImGui_DragFloat3Ex("Rotation", &degrees, 1.0, 0, 0, "%.0f deg", 0)) {
-                for (&degrees) |*d| d.* = std.math.degreesToRadians(d.*);
-                t.rotation = Vec3.fromArray(degrees);
-            }
-
-            _ = c.ImGui_DragFloat3Ex("Scale", &t.scale.x, 0.01, 0.01, 100, "%.2f", 0);
+            self.showTransform(&obj.transform);
+            if (self.showMaterial(&obj.material)) obj.materialDirty = true;
             c.ImGui_TreePop();
         }
+    }
+
+    fn showTransform(self: *DebugUi, t: *Transform) void {
+        _ = self;
+        c.ImGui_Text("Transform");
+        _ = c.ImGui_DragFloat3Ex("Position", &t.position.x, 0.05, 0, 0, "%.2f", 0);
+
+        // Stored in radians, edited in degrees
+        var degrees = t.rotation.toArray();
+        for (&degrees) |*d| d.* = std.math.radiansToDegrees(d.*);
+        if (c.ImGui_DragFloat3Ex("Rotation", &degrees, 1.0, 0, 0, "%.0f deg", 0)) {
+            for (&degrees) |*d| d.* = std.math.degreesToRadians(d.*);
+            t.rotation = Vec3.fromArray(degrees);
+        }
+
+        _ = c.ImGui_DragFloat3Ex("Scale", &t.scale.x, 0.01, 0.01, 100, "%.2f", 0);
+    }
+
+    /// Returns true if any value changed, so the caller can upload the material again.
+    fn showMaterial(self: *DebugUi, m: *Material) bool {
+        _ = self;
+        var changed = false;
+        c.ImGui_Text("Material");
+        changed = c.ImGui_ColorEdit4("Albedo", &m.albedo.x, 0) or changed;
+        changed = c.ImGui_ColorEdit3("Specular", &m.specular.x, 0) or changed;
+        // Logarithmic: the interesting range is 2..256
+        changed = c.ImGui_SliderFloatEx("Shininess", &m.shininess, 2.0, 256.0, "%.0f", c.ImGuiSliderFlags_Logarithmic) or changed;
+        return changed;
     }
 
     /// True while ImGui is using the keyboard (e.g. typing in a text field):
@@ -213,11 +237,65 @@ pub const DebugUi = struct {
             _ = c.ImGui_DragFloat3Ex("Light Pos", &scene.lighting.lightPos, 0.05, 0, 0, "%.2f", 0);
             _ = c.ImGui_SliderFloatEx("Specular", &scene.lighting.specularStrength, 0.0, 2.0, "%.2f", 0);
             // Logarithmic: the interesting range is 2..256, linear would cram it into the left edge
-            _ = c.ImGui_SliderFloatEx("Shininess", &scene.lighting.shininess, 2.0, 256.0, "%.0f", c.ImGuiSliderFlags_Logarithmic);
+            //_ = c.ImGui_SliderFloatEx("Shininess", &scene.lighting.shininess, 2.0, 256.0, "%.0f", c.ImGuiSliderFlags_Logarithmic);
             c.ImGui_TreePop();
         }
         c.ImGui_End();
 
         self.drawGizmo(scene);
+    }
+
+    fn mouseRay(self: *DebugUi, mouseX: f32, mouseY: f32) Ray {
+        const width = @as(f32, @floatFromInt(self.windowPtr.?.width));
+        const height = @as(f32, @floatFromInt(self.windowPtr.?.height));
+        const camera = self.scenePtr.?.camera;
+
+        const ndcX = 2.0 * mouseX / width - 1.0;
+        const ndcY = 1.0 - 2.0 * mouseY / height;
+        const tanHalf = @tan(camera.fovY * 0.5);
+
+        const forward = Vec3.fromArray(camera.forward());
+        const right = Vec3.fromArray(camera.right());
+        const up = right.cross(forward);
+
+        const dir = forward
+            .addScaled(right, ndcX * tanHalf * (width / height))
+            .addScaled(up, ndcY * tanHalf)
+            .normalize();
+        return .{ .origin = Vec3.fromArray(camera.position), .dir = dir };
+    }
+
+    fn pick(self: *DebugUi, ray: Ray) ?usize {
+        const scene = self.scenePtr.?;
+        var best: ?usize = null;
+        var bestT = std.math.inf(f32);
+        for (scene.objects.items, 0..) |object, i| {
+            const box = object.bounds.transform(object.transform.toMatrix());
+            if (box.intersectRay(ray)) |t| {
+                if (t < bestT) {
+                    bestT = t;
+                    best = i;
+                }
+            }
+        }
+        return best;
+    }
+
+    pub fn handleEvent(self: *DebugUi, event: Event) bool {
+        switch (event) {
+            .left_button_down => |pos| {
+                const ray = self.mouseRay(@floatFromInt(pos.x), @floatFromInt(pos.y));
+                const objectId = self.pick(ray);
+                if (objectId != null) {
+                    self.selected = objectId;
+                } else {
+                    self.selected = null;
+                }
+                return true;
+            },
+            else => {
+                return false;
+            },
+        }
     }
 };

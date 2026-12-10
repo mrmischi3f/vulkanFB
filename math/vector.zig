@@ -103,6 +103,14 @@ pub const Vec3 = extern struct {
         return a.sub(normal.scale(2.0 * a.dot(normal)));
     }
 
+    pub fn min(a: Vec3, b: Vec3) Vec3 {
+        return .{ .x = @min(a.x, b.x), .y = @min(a.y, b.y), .z = @min(a.z, b.z) };
+    }
+
+    pub fn max(a: Vec3, b: Vec3) Vec3 {
+        return .{ .x = @max(a.x, b.x), .y = @max(a.y, b.y), .z = @max(a.z, b.z) };
+    }
+
     // ---- comparison ----
 
     pub fn eql(a: Vec3, b: Vec3) bool {
@@ -113,6 +121,118 @@ pub const Vec3 = extern struct {
         return std.math.approxEqAbs(f32, a.x, b.x, tolerance) and
             std.math.approxEqAbs(f32, a.y, b.y, tolerance) and
             std.math.approxEqAbs(f32, a.z, b.z, tolerance);
+    }
+};
+
+pub const Vec4 = extern struct {
+    x: f32 = 0,
+    y: f32 = 0,
+    z: f32 = 0,
+    w: f32 = 0,
+
+    pub const zero: Vec4 = .{ .x = 0, .y = 0, .z = 0, .w = 0 };
+    pub const one: Vec4 = .{ .x = 1, .y = 1, .z = 1, .w = 1 };
+    pub const unitX: Vec4 = .{ .x = 1, .y = 0, .z = 0, .w = 0 };
+    pub const unitY: Vec4 = .{ .x = 0, .y = 1, .z = 0, .w = 0 };
+    pub const unitZ: Vec4 = .{ .x = 0, .y = 0, .z = 1, .w = 0 };
+    pub const unitW: Vec4 = .{ .x = 0, .y = 0, .z = 0, .w = 1 };
+
+    pub fn init(x: f32, y: f32, z: f32, w: f32) Vec4 {
+        return .{ .x = x, .y = y, .z = z, .w = w };
+    }
+
+    /// All four components set to `v`.
+    pub fn splat(v: f32) Vec4 {
+        return .{ .x = v, .y = v, .z = v, .w = v };
+    }
+
+    /// Extends a Vec3: w = 1 for a point, w = 0 for a direction, or alpha for a color.
+    pub fn fromVec3(v: Vec3, w: f32) Vec4 {
+        return .{ .x = v.x, .y = v.y, .z = v.z, .w = w };
+    }
+
+    /// Drops w.
+    pub fn xyz(self: Vec4) Vec3 {
+        return .{ .x = self.x, .y = self.y, .z = self.z };
+    }
+
+    pub fn fromArray(a: [4]f32) Vec4 {
+        return .{ .x = a[0], .y = a[1], .z = a[2], .w = a[3] };
+    }
+
+    pub fn toArray(self: Vec4) [4]f32 {
+        return .{ self.x, self.y, self.z, self.w };
+    }
+
+    // ---- arithmetic ----
+
+    pub fn add(a: Vec4, b: Vec4) Vec4 {
+        return .{ .x = a.x + b.x, .y = a.y + b.y, .z = a.z + b.z, .w = a.w + b.w };
+    }
+
+    pub fn sub(a: Vec4, b: Vec4) Vec4 {
+        return .{ .x = a.x - b.x, .y = a.y - b.y, .z = a.z - b.z, .w = a.w - b.w };
+    }
+
+    pub fn neg(a: Vec4) Vec4 {
+        return .{ .x = -a.x, .y = -a.y, .z = -a.z, .w = -a.w };
+    }
+
+    /// Multiply by a scalar.
+    pub fn scale(a: Vec4, s: f32) Vec4 {
+        return .{ .x = a.x * s, .y = a.y * s, .z = a.z * s, .w = a.w * s };
+    }
+
+    /// Component-wise product (e.g. tinting one color by another).
+    pub fn mul(a: Vec4, b: Vec4) Vec4 {
+        return .{ .x = a.x * b.x, .y = a.y * b.y, .z = a.z * b.z, .w = a.w * b.w };
+    }
+
+    /// a + b * s
+    pub fn addScaled(a: Vec4, b: Vec4, s: f32) Vec4 {
+        return .{ .x = a.x + b.x * s, .y = a.y + b.y * s, .z = a.z + b.z * s, .w = a.w + b.w * s };
+    }
+
+    // ---- geometry ----
+
+    pub fn dot(a: Vec4, b: Vec4) f32 {
+        return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    }
+
+    pub fn lengthSq(a: Vec4) f32 {
+        return a.dot(a);
+    }
+
+    pub fn length(a: Vec4) f32 {
+        return @sqrt(a.lengthSq());
+    }
+
+    pub fn distance(a: Vec4, b: Vec4) f32 {
+        return a.sub(b).length();
+    }
+
+    /// Unit-length copy. Returns zero for a (near) zero vector instead of NaNs.
+    pub fn normalize(a: Vec4) Vec4 {
+        const len = a.length();
+        if (len < 1e-8) return zero;
+        return a.scale(1.0 / len);
+    }
+
+    pub fn lerp(a: Vec4, b: Vec4, t: f32) Vec4 {
+        return a.add(b.sub(a).scale(t));
+    }
+
+    // ---- comparison ----
+
+    pub fn eql(a: Vec4, b: Vec4) bool {
+        return a.x == b.x and a.y == b.y and a.z == b.z and a.w == b.w;
+    }
+
+    pub fn approxEq(a: Vec4, b: Vec4, tolerance: f32) bool {
+        return std.math.approxEqAbs(f32, a.x, b.x, tolerance) and
+            std.math.approxEqAbs(f32, a.y, b.y, tolerance) and
+            std.math.approxEqAbs(f32, a.z, b.z, tolerance) and
+            std.math.approxEqAbs(f32, a.w, b.w, tolerance);
     }
 };
 

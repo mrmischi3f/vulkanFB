@@ -4,8 +4,10 @@ const Renderer = @import("renderer.zig").Renderer;
 const Event = @import("events/event.zig").Event;
 const CameraController = @import("cameraController.zig").CameraController;
 const DebugUi = @import("debugUi.zig").DebugUi;
-const Scene = @import("scene.zig").Scene;
-const ObjectId = @import("scene.zig").ObjectId;
+const scene_ = @import("scene.zig");
+const Scene = scene_.Scene;
+const Material = scene_.Material;
+const ObjectId = scene_.ObjectId;
 const vertex = @import("vertex.zig");
 const Vec3 = @import("../math/vector.zig").Vec3;
 const modelLoader = @import("modelLoader.zig");
@@ -43,6 +45,9 @@ pub const Engine = struct {
         cube.transform.position = Vec3.fromArray(self.scene.lighting.lightPos);
         cube.transform.scale = Vec3.splat(0.1); // the cube spans -1..1, so 0.2 units wide
         cube.unlit = true; // the light sits inside it: lit normally, every face would be dark
+
+        self.debugUi.windowPtr = self.window.?;
+        self.debugUi.scenePtr = &self.scene;
     }
 
     /// The light cube and lighting.lightPos are the same point. During the UI the gizmo can
@@ -62,7 +67,7 @@ pub const Engine = struct {
     pub fn addModelFromFile(self: *Engine, path: [:0]const u8) !ObjectId {
         const model = try modelLoader.loadModel(self.allocator, path);
         errdefer model.deinit(self.allocator); // addObject only takes ownership on success
-        return self.scene.addObject(std.fs.path.stem(path), model.mesh, model.baseColor, .default);
+        return self.scene.addObject(std.fs.path.stem(path), model.mesh, .default, model.baseColor, .default);
     }
 
     pub fn render(self: *Engine) !void {
@@ -108,7 +113,10 @@ pub const Engine = struct {
             return;
         }
 
-        // 3. Camera
+        // 4. Send to DebugUI
+        _ = self.debugUi.handleEvent(event);
+
+        // 4. Camera
         if (self.cameraController.handleEvent(event)) return;
     }
 
