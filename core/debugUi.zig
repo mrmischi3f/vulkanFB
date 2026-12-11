@@ -198,6 +198,9 @@ pub const DebugUi = struct {
         c.cImGuizmo_BeginFrame(); // after ImGui's NewFrame (Renderer.beginUi), before any gizmo
         _ = c.ImGui_Begin("Engine:", null, 0);
         self.showPerformance(dt, gpuMs);
+        if (c.ImGui_Button("Save Scene")) {
+            try scene.serializeScene("scenes/scene.snd");
+        }
         if (c.ImGui_TreeNode("Objects")) {
             c.ImGui_Text("Objects: %d", @as(c_int, @intCast(scene.objects.items.len)));
             if (c.ImGui_Button("Add Obj")) {

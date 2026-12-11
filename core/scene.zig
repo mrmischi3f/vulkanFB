@@ -1,6 +1,7 @@
 const std = @import("std");
 const AABB = @import("aabb.zig").Aabb;
 const matrix = @import("../math/matrix.zig");
+const Serializer = @import("../serialization/serializer.zig").Serializer;
 const Skybox = @import("skybox.zig").Skybox;
 const Vertex = @import("vertex.zig").Vertex;
 const Vec3 = @import("../math/vector.zig").Vec3;
@@ -216,6 +217,7 @@ pub const Scene = struct {
     objects: std.ArrayList(Object) = .empty,
     camera: Camera = .{},
     skybox: ?Skybox = null,
+    serializer: Serializer,
     lighting: Lighting = .{
         .ambientColor = .{ 1.0, 1.0, 1.0 },
         .ambientStrength = 0.1,
@@ -228,6 +230,10 @@ pub const Scene = struct {
         return .{
             .allocator = alloc,
             .io = io,
+            .serializer = .{
+                .allocator = alloc,
+                .io = io,
+            },
         };
     }
 
@@ -284,5 +290,9 @@ pub const Scene = struct {
 
     pub fn hasSkybox(self: Scene) bool {
         return self.skybox != null;
+    }
+
+    pub fn serializeScene(self: *Scene, path: [:0]const u8) !void {
+        try self.serializer.serializeScene(self, path);
     }
 };
