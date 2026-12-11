@@ -1,7 +1,8 @@
 const std = @import("std");
-const matrix = @import("../math/matrix.zig");
-const Vertex = @import("vertex.zig").Vertex;
 const AABB = @import("aabb.zig").Aabb;
+const matrix = @import("../math/matrix.zig");
+const Skybox = @import("skybox.zig").Skybox;
+const Vertex = @import("vertex.zig").Vertex;
 const Vec3 = @import("../math/vector.zig").Vec3;
 const Vec4 = @import("../math/vector.zig").Vec4;
 
@@ -28,6 +29,14 @@ pub const Image = struct {
     pixels: []u8,
     width: u32,
     height: u32,
+    channels: u32 = 0,
+
+    pub const empty: Image = .{
+        .pixels = undefined,
+        .width = 0,
+        .height = 0,
+        .channels = 0,
+    };
 
     pub fn deinit(self: Image, allocator: std.mem.Allocator) void {
         allocator.free(self.pixels);
@@ -203,8 +212,10 @@ pub const Camera = struct {
 
 pub const Scene = struct {
     allocator: std.mem.Allocator,
+    io: std.Io,
     objects: std.ArrayList(Object) = .empty,
     camera: Camera = .{},
+    skybox: ?Skybox = null,
     lighting: Lighting = .{
         .ambientColor = .{ 1.0, 1.0, 1.0 },
         .ambientStrength = 0.1,
@@ -213,8 +224,11 @@ pub const Scene = struct {
         .viewPos = .{ 0, 0, 0 },
     },
 
-    pub fn init(alloc: std.mem.Allocator) Scene {
-        return .{ .allocator = alloc };
+    pub fn init(alloc: std.mem.Allocator, io: std.Io) Scene {
+        return .{
+            .allocator = alloc,
+            .io = io,
+        };
     }
 
     pub fn deinit(self: *Scene) void {
@@ -224,6 +238,7 @@ pub const Scene = struct {
             if (object.texture) |image| image.deinit(self.allocator);
         }
         self.objects.deinit(self.allocator);
+        if (self.skybox) |*skybox| skybox.deinit();
     }
 
     /// Copies the geometry, so the caller's slices don't need to outlive the scene.
@@ -260,5 +275,14 @@ pub const Scene = struct {
     /// The pointer is only valid until the next addObject (the list may reallocate).
     pub fn getObject(self: *Scene, id: ObjectId) *Object {
         return &self.objects.items[id];
+    }
+
+    pub fn addSkybox(self: *Scene) !void {
+        self.skybox = Skybox.create(self.allocator);
+        try self.skybox.?.init("textures/skybox");
+    }
+
+    pub fn hasSkybox(self: Scene) bool {
+        return self.skybox != null;
     }
 };

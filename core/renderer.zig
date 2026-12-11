@@ -11,9 +11,13 @@ const Shader = @import("shader.zig").Shader;
 const Pipeline = @import("pipeline.zig").Pipeline;
 const Gui = @import("debug.zig").Gui;
 const matrix = @import("../math/matrix.zig");
+const Vec3 = @import("../math/vector.zig").Vec3;
 const Buffer = @import("buffer.zig").Buffer;
 const Scene = @import("scene.zig").Scene;
+const Material = @import("scene.zig").Material;
 const Lighting = @import("scene.zig").Lighting;
+const Image = @import("scene.zig").Image;
+const Camera = @import("scene.zig").Camera;
 const UploadContext = @import("texture.zig").UploadContext;
 const Texture = @import("texture.zig").Texture;
 const GpuTimer = @import("gpuTimer.zig").GpuTimer;
@@ -39,7 +43,7 @@ const GpuMesh = struct {
     indexBuffer: Buffer,
     indexCount: u32,
     materialUbo: Buffer,
-    material: scene_.Material,
+    material: Material,
     texture: ?Texture, // null: the descriptor set points at the renderer's white texture
     descriptorSet: c.VkDescriptorSet, // freed with the descriptor pool
 };
@@ -132,9 +136,14 @@ pub const Renderer = struct {
     frameNumber: usize = 0,
     mainShader: ?Shader,
     mainPipeline: ?Pipeline,
+    skyBoxPipeline: ?Pipeline,
+    skyShader: ?Shader = null,
     gpuMeshes: std.ArrayList(GpuMesh) = .empty,
     // 1x1 white, for objects without a texture, so every draw uses the same pipeline
     defaultTexture: ?Texture = null,
+    skyTexture: ?Texture = null,
+    skyDescriptorSet: c.VkDescriptorSet = null,
+
     descriptorAllocator: DescriptorAllocator,
     gpuTimer: GpuTimer = .{},
     gui: Gui = .{},
@@ -167,6 +176,7 @@ pub const Renderer = struct {
             },
             .mainShader = null,
             .mainPipeline = null,
+            .skyBoxPipeline = null,
             .descriptorAllocator = .{ .allocator = alloc, .ratios = &objectSetRatios },
         };
     }
@@ -196,11 +206,64 @@ pub const Renderer = struct {
 
         try self.setupImgui();
 
-        try self.createMainShader("zig-out/shaders/vertex.spv", "zig-out/shaders/fragment.spv");
-        try self.createPipeline();
+        self.mainShader = try self.loadShader("zig-out/shaders/vertex.spv", "zig-out/shaders/fragment.spv");
+        self.mainPipeline = try self.createPipeline(self.mainShader.?, .mesh);
+        self.skyShader = try self.loadShader("zig-out/shaders/sky_vertex.spv", "zig-out/shaders/sky_fragment.spv");
+        self.skyBoxPipeline = try self.createPipeline(self.skyShader.?, .sky);
 
         // The WM_SIZE sent while the window was being created is already satisfied
         self.window.clearResized();
+    }
+
+    pub fn clean(self: *Renderer) void {
+        _ = c.vkDeviceWaitIdle(self.context.logicalDevice.deviceHandler);
+
+        self.gui.deinit();
+
+        for (self.context.frames) |*frame| {
+            frame.clean(self.context.logicalDevice);
+        }
+        self.allocator.free(self.context.frames);
+
+        self.mainShader.?.clean(self.context.logicalDevice);
+        self.skyShader.?.clean(self.context.logicalDevice);
+        self.mainPipeline.?.clean(self.context.logicalDevice.deviceHandler);
+        self.skyBoxPipeline.?.clean(self.context.logicalDevice.deviceHandler);
+
+        // Semaphores, image views, depth image, swapchain and their slices
+        self.destroySwapchain();
+
+        // Texture upload and sampling resources
+        const dev = self.context.logicalDevice.deviceHandler;
+        c.vkDestroyCommandPool(dev, self.context.textureCommandPool, null);
+        self.descriptorAllocator.deinit();
+        self.gpuTimer.deinit(dev);
+        c.vkDestroyDescriptorSetLayout(dev, self.context.descriptorSetLayout, null);
+        c.vkDestroySampler(dev, self.context.sampler, null);
+
+        // Everything allocated through VMA must be freed before the allocator goes
+        for (self.gpuMeshes.items) |*mesh| {
+            mesh.vertexBuffer.clean(self.context.vmaAlloc);
+            mesh.indexBuffer.clean(self.context.vmaAlloc);
+            mesh.materialUbo.clean(self.context.vmaAlloc);
+            if (mesh.texture) |*texture| texture.clean(dev, self.context.vmaAlloc);
+        }
+        self.gpuMeshes.deinit(self.allocator);
+        if (self.defaultTexture) |*texture| texture.clean(dev, self.context.vmaAlloc);
+        if (self.skyTexture) |*texture| texture.clean(dev, self.context.vmaAlloc);
+        c.vmaDestroyAllocator(self.context.vmaAlloc);
+
+        c.vkDestroyDevice(self.context.logicalDevice.deviceHandler, null);
+        c.vkDestroySurfaceKHR(self.context.instance, self.context.surface, null);
+
+        // Destroy the messenger last so teardown errors are still reported
+        if (enableValidationLayers) {
+            // Extension function: not exported by vulkan-1.lib, loaded at runtime.
+            const destroyDebugUtilsMessenger: c.PFN_vkDestroyDebugUtilsMessengerEXT =
+                @ptrCast(c.vkGetInstanceProcAddr(self.context.instance, "vkDestroyDebugUtilsMessengerEXT"));
+            if (destroyDebugUtilsMessenger) |destroy| destroy(self.context.instance, self.context.debugMessenger, null);
+        }
+        c.vkDestroyInstance(self.context.instance, null);
     }
 
     /// Starts the ImGui frame. Build the UI after this, then call drawFrame().
@@ -438,54 +501,31 @@ pub const Renderer = struct {
             c.vkCmdBindIndexBuffer(cmd, mesh.indexBuffer.handle, 0, c.VK_INDEX_TYPE_UINT32);
             c.vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);
         }
+
+        // After the objects, so it only fills the pixels they left empty
+        if (self.skyDescriptorSet != null) self.recordSky(cmd, &scene.camera, aspect);
     }
 
-    pub fn clean(self: *Renderer) void {
-        _ = c.vkDeviceWaitIdle(self.context.logicalDevice.deviceHandler);
+    /// Draws the skybox: one screen-filling triangle (see sky_vertex.glsl). Only the
+    /// camera's rotation matters, not its position, so the sky never gets any closer.
+    fn recordSky(self: *Renderer, cmd: c.VkCommandBuffer, camera: *const Camera, aspect: f32) void {
+        const pipeline = self.skyBoxPipeline.?;
+        const forward = Vec3.fromArray(camera.forward());
+        const right = Vec3.fromArray(camera.right());
+        const halfHeight = @tan(camera.fovY / 2.0);
+        const r = right.scale(halfHeight * aspect);
+        const u = right.cross(forward).scale(halfHeight);
+        const cameraAxes: matrix.Mat4 = .{
+            .{ r.x, r.y, r.z, 0 },
+            .{ u.x, u.y, u.z, 0 },
+            .{ forward.x, forward.y, forward.z, 0 },
+            .{ 0, 0, 0, 1 },
+        };
 
-        self.gui.deinit();
-
-        for (self.context.frames) |*frame| {
-            frame.clean(self.context.logicalDevice);
-        }
-        self.allocator.free(self.context.frames);
-
-        self.mainShader.?.clean(self.context.logicalDevice);
-        self.mainPipeline.?.clean(self.context.logicalDevice.deviceHandler);
-
-        // Semaphores, image views, depth image, swapchain and their slices
-        self.destroySwapchain();
-
-        // Texture upload and sampling resources
-        const dev = self.context.logicalDevice.deviceHandler;
-        c.vkDestroyCommandPool(dev, self.context.textureCommandPool, null);
-        self.descriptorAllocator.deinit();
-        self.gpuTimer.deinit(dev);
-        c.vkDestroyDescriptorSetLayout(dev, self.context.descriptorSetLayout, null);
-        c.vkDestroySampler(dev, self.context.sampler, null);
-
-        // Everything allocated through VMA must be freed before the allocator goes
-        for (self.gpuMeshes.items) |*mesh| {
-            mesh.vertexBuffer.clean(self.context.vmaAlloc);
-            mesh.indexBuffer.clean(self.context.vmaAlloc);
-            mesh.materialUbo.clean(self.context.vmaAlloc);
-            if (mesh.texture) |*texture| texture.clean(dev, self.context.vmaAlloc);
-        }
-        self.gpuMeshes.deinit(self.allocator);
-        if (self.defaultTexture) |*texture| texture.clean(dev, self.context.vmaAlloc);
-        c.vmaDestroyAllocator(self.context.vmaAlloc);
-
-        c.vkDestroyDevice(self.context.logicalDevice.deviceHandler, null);
-        c.vkDestroySurfaceKHR(self.context.instance, self.context.surface, null);
-
-        // Destroy the messenger last so teardown errors are still reported
-        if (enableValidationLayers) {
-            // Extension function: not exported by vulkan-1.lib, loaded at runtime.
-            const destroyDebugUtilsMessenger: c.PFN_vkDestroyDebugUtilsMessengerEXT =
-                @ptrCast(c.vkGetInstanceProcAddr(self.context.instance, "vkDestroyDebugUtilsMessengerEXT"));
-            if (destroyDebugUtilsMessenger) |destroy| destroy(self.context.instance, self.context.debugMessenger, null);
-        }
-        c.vkDestroyInstance(self.context.instance, null);
+        c.vkCmdBindPipeline(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.pipelineHandle);
+        c.vkCmdBindDescriptorSets(cmd, c.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.layout, 0, 1, &self.skyDescriptorSet, 0, null);
+        c.vkCmdPushConstants(cmd, pipeline.layout, c.VK_SHADER_STAGE_VERTEX_BIT, 0, @sizeOf(matrix.Mat4), &cameraAxes);
+        c.vkCmdDraw(cmd, 3, 1, 0, 0);
     }
 
     fn setupDebugMessenger(self: *Renderer) !void {
@@ -747,6 +787,38 @@ pub const Renderer = struct {
         self.defaultTexture = try Texture.init(self.getUploadContext(), &white, 1, 1);
     }
 
+    /// images: the six faces, in the order Skybox loads them.
+    pub fn createSkyboxTexture(self: *Renderer, images: []const Image) !void {
+        std.debug.assert(images.len == 6);
+        const size = images[0].width;
+        var faces: [6][]const u8 = undefined;
+        for (images, &faces) |image, *face| {
+            if (image.width != size or image.height != size) return error.SkyboxFacesMustBeEqualSquares;
+            face.* = image.pixels;
+        }
+        const pixels = try std.mem.concat(self.allocator, u8, &faces);
+        defer self.allocator.free(pixels);
+
+        const texture = try Texture.initCube(self.getUploadContext(), pixels, size);
+        self.skyTexture = texture;
+
+        self.skyDescriptorSet = try self.descriptorAllocator.allocate(self.context.descriptorSetLayout);
+        const imageInfo: c.VkDescriptorImageInfo = .{
+            .sampler = self.context.sampler,
+            .imageView = texture.view,
+            .imageLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        const write: c.VkWriteDescriptorSet = .{
+            .sType = c.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = self.skyDescriptorSet,
+            .dstBinding = 0,
+            .descriptorCount = 1,
+            .descriptorType = c.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .pImageInfo = &imageInfo,
+        };
+        c.vkUpdateDescriptorSets(self.context.logicalDevice.deviceHandler, 1, &write, 0, null);
+    }
+
     /// GPU time of a recent frame in ms, or null if timestamps aren't available (yet).
     pub fn gpuFrameMs(self: *const Renderer) ?f32 {
         return self.gpuTimer.lastMs;
@@ -897,14 +969,14 @@ pub const Renderer = struct {
         }
     }
 
-    fn createMainShader(self: *Renderer, vertexPath: []const u8, fragmentPath: []const u8) !void {
-        self.mainShader = try Shader.init(self.io, self.allocator, self.context.logicalDevice, &.{
+    fn loadShader(self: *Renderer, vertexPath: []const u8, fragmentPath: []const u8) !Shader {
+        return Shader.init(self.io, self.allocator, self.context.logicalDevice, &.{
             .{ .path = vertexPath, .stage = c.VK_SHADER_STAGE_VERTEX_BIT },
             .{ .path = fragmentPath, .stage = c.VK_SHADER_STAGE_FRAGMENT_BIT },
         });
     }
 
-    fn createPipeline(self: *Renderer) !void {
+    fn createPipeline(self: *Renderer, shader: Shader, kind: Pipeline.Kind) !Pipeline {
         // Vulkan only guarantees 128 bytes of push constants; this block is bigger
         const limit = self.context.physicalDevice.deviceProperties.limits.maxPushConstantsSize;
         if (Pipeline.pushConstantsSize > limit) {
@@ -912,12 +984,13 @@ pub const Renderer = struct {
             return error.PushConstantsTooLarge;
         }
 
-        self.mainPipeline = try Pipeline.init(
+        return try Pipeline.init(
             self.context.logicalDevice.deviceHandler,
             swapchain_format,
             depth_format,
             self.context.descriptorSetLayout,
-            self.mainShader.?,
+            shader,
+            kind,
         );
     }
 

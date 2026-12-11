@@ -29,7 +29,7 @@ pub const Engine = struct {
             .allocator = alloc,
             .io = io,
             .renderer = Renderer.create(alloc, io, window),
-            .scene = Scene.init(alloc),
+            .scene = Scene.init(alloc, io),
             .window = window,
         };
     }
@@ -46,8 +46,12 @@ pub const Engine = struct {
         cube.transform.scale = Vec3.splat(0.1); // the cube spans -1..1, so 0.2 units wide
         cube.unlit = true; // the light sits inside it: lit normally, every face would be dark
 
-        self.debugUi.windowPtr = self.window.?;
+        self.debugUi.windowPtr = self.window;
         self.debugUi.scenePtr = &self.scene;
+
+        try self.scene.addSkybox();
+        try self.renderer.createSkyboxTexture(self.scene.skybox.?.images.items);
+        self.scene.skybox.?.deinit(); // the GPU has its own copy now: free the ~100 MB of pixels
     }
 
     /// The light cube and lighting.lightPos are the same point. During the UI the gizmo can

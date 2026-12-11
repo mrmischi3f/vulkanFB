@@ -27,7 +27,7 @@ pub fn transitionImage(
             .baseMipLevel = 0,
             .levelCount = 1,
             .baseArrayLayer = 0,
-            .layerCount = 1,
+            .layerCount = c.VK_REMAINING_ARRAY_LAYERS, // 1, or all 6 faces of a cubemap
         },
     };
     const dependencyInfo: c.VkDependencyInfo = .{

@@ -22,7 +22,11 @@ pub const Pipeline = struct {
     pub const unlitOffset = lightingOffset + @sizeOf(scene.Lighting);
     pub const pushConstantsSize = unlitOffset + @sizeOf(u32);
 
-    pub fn init(device: c.VkDevice, colorFormat: c.VkFormat, depthFormat: c.VkFormat, setLayout: c.VkDescriptorSetLayout, shader: Shader) !Pipeline {
+    /// mesh: draws vertex buffers, nearest pixel wins.
+    /// sky:  no vertex buffer, fills only the pixels nothing else was drawn on.
+    pub const Kind = enum { mesh, sky };
+
+    pub fn init(device: c.VkDevice, colorFormat: c.VkFormat, depthFormat: c.VkFormat, setLayout: c.VkDescriptorSetLayout, shader: Shader, kind: Kind) !Pipeline {
         var retPipeline = std.mem.zeroes(Pipeline);
         const stages = shader.getStages();
 
@@ -39,9 +43,9 @@ pub const Pipeline = struct {
 
         const vertexInput: c.VkPipelineVertexInputStateCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-            .vertexBindingDescriptionCount = 1,
+            .vertexBindingDescriptionCount = if (kind == .mesh) 1 else 0,
             .pVertexBindingDescriptions = &binding,
-            .vertexAttributeDescriptionCount = attrs.len,
+            .vertexAttributeDescriptionCount = if (kind == .mesh) attrs.len else 0,
             .pVertexAttributeDescriptions = &attrs,
         };
 
@@ -54,8 +58,9 @@ pub const Pipeline = struct {
         const depthStencil: c.VkPipelineDepthStencilStateCreateInfo = .{
             .sType = c.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
             .depthTestEnable = 1,
-            .depthWriteEnable = 1,
-            .depthCompareOp = c.VK_COMPARE_OP_LESS,
+            .depthWriteEnable = if (kind == .mesh) 1 else 0,
+            // The sky sits at exactly the depth the buffer is cleared to, so it needs the "or equal"
+            .depthCompareOp = if (kind == .mesh) c.VK_COMPARE_OP_LESS else c.VK_COMPARE_OP_LESS_OR_EQUAL,
             .stencilTestEnable = 0,
         };
 

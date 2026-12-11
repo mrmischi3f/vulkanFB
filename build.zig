@@ -18,6 +18,8 @@ pub fn build(b: *std.Build) void {
     const shaders = [_]Shader{
         .{ .src = "vertex.glsl", .stage = "vertex", .out = "vertex.spv" },
         .{ .src = "frag.glsl", .stage = "fragment", .out = "fragment.spv" },
+        .{ .src = "sky_vertex.glsl", .stage = "vertex", .out = "sky_vertex.spv" },
+        .{ .src = "sky_frag.glsl", .stage = "fragment", .out = "sky_fragment.spv" },
     };
     for (shaders) |sh| {
         const compile = b.addSystemCommand(&.{ "glslc", "--target-env=vulkan1.3" });
