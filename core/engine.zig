@@ -38,6 +38,10 @@ pub const Engine = struct {
         try self.renderer.initialize();
         // Geometry only goes into the scene; the renderer uploads it on the first frame
         _ = try self.addModelFromFile("models/duck/Duck.gltf");
+        const plainId = try self.addModelFromFile("models/box/Box.gltf");
+
+        const plain = self.scene.getObject(plainId);
+        plain.transform.scale = .{ .x = 10, .y = 0.1, .z = 10 };
 
         // A small cube at the light's position: select "Light" and drag it with the gizmo
         self.lightCube = try self.scene.constructObject("Light", &vertex.cube_vertices, &vertex.cube_indices);
@@ -49,9 +53,9 @@ pub const Engine = struct {
         self.debugUi.windowPtr = self.window;
         self.debugUi.scenePtr = &self.scene;
 
-        try self.scene.addSkybox();
-        try self.renderer.createSkyboxTexture(self.scene.skybox.?.images.items);
-        self.scene.skybox.?.deinit(); // the GPU has its own copy now: free the ~100 MB of pixels
+        //try self.scene.addSkybox();
+        //try self.renderer.createSkyboxTexture(self.scene.skybox.?.images.items);
+        //self.scene.skybox.?.deinit(); // the GPU has its own copy now: free the ~100 MB of pixels
     }
 
     /// The light cube and lighting.lightPos are the same point. During the UI the gizmo can
