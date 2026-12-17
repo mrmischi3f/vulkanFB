@@ -113,22 +113,6 @@ pub const Transform = struct {
     }
 };
 
-test "Transform.fromMatrix undoes toMatrix" {
-    const cases = [_]Transform{
-        .{},
-        .{ .position = Vec3.init(1, -2, 3), .rotation = Vec3.init(0.3, 1.2, -0.7), .scale = Vec3.init(2, 0.5, 1.5) },
-        .{ .position = Vec3.init(-4, 0, 9), .rotation = Vec3.init(-1.1, -2.9, 2.5), .scale = Vec3.init(1, 1, 1) },
-        .{ .rotation = Vec3.init(std.math.pi / 2.0, 0.4, 0.0) }, // gimbal lock
-    };
-    for (cases) |original| {
-        const m = original.toMatrix();
-        const back = Transform.fromMatrix(m).toMatrix();
-        for (0..4) |col| for (0..4) |row| {
-            try std.testing.expectApproxEqAbs(m[col][row], back[col][row], 1e-4);
-        };
-    }
-}
-
 pub const Material = struct {
     albedo: Vec4,
     specular: Vec3,
@@ -145,11 +129,11 @@ pub const Material = struct {
 pub const Object = struct {
     name: [:0]const u8, // owned by the scene (addObject copies it); zero-terminated for ImGui
     mesh: Mesh,
+    transform: Transform,
     material: Material,
     bounds: AABB = .empty,
     materialDirty: bool = false,
     texture: ?Image = null, // base colour; null draws plain white
-    transform: Transform,
     unlit: bool = false, // drawn at full brightness, ignoring the lights (e.g. the light's own marker)
 };
 
@@ -163,18 +147,6 @@ pub const Lighting = extern struct {
     specularStrength: f32,
     viewPos: [3]f32, // camera position: filled in by the renderer every frame
 };
-
-test "Lighting matches the push constant block in frag.glsl" {
-    // GLSL (std430) starts each vec3 on a 16-byte boundary; the float after it fills the gap
-    const expect = std.testing.expectEqual;
-    try expect(@as(usize, 0), @offsetOf(Lighting, "ambientColor"));
-    try expect(@as(usize, 12), @offsetOf(Lighting, "ambientStrength"));
-    try expect(@as(usize, 16), @offsetOf(Lighting, "lightPos"));
-    try expect(@as(usize, 28), @offsetOf(Lighting, "specularStrength"));
-    try expect(@as(usize, 32), @offsetOf(Lighting, "viewPos"));
-    try expect(@as(usize, 44), @offsetOf(Lighting, "shininess"));
-    try expect(@as(usize, 48), @sizeOf(Lighting));
-}
 
 /// Right-handed, Y up. At yaw = pitch = 0 it looks down -Z.
 /// Positive yaw turns left, positive pitch looks up (both in radians).

@@ -4,6 +4,7 @@ const Scene = @import("scene.zig").Scene;
 const Object = @import("scene.zig").Object;
 const Transform = @import("scene.zig").Transform;
 const Material = @import("scene.zig").Material;
+const Image = @import("scene.zig").Image;
 const matrix = @import("../math/matrix.zig");
 const Vec3 = @import("../math/vector.zig").Vec3;
 const Event = @import("events/event.zig").Event;
@@ -196,7 +197,7 @@ pub const DebugUi = struct {
     /// dt: seconds since the previous frame
     pub fn draw(self: *DebugUi, scene: *Scene, controller: *CameraController, window: *Window, dt: f32, gpuMs: ?f32) !void {
         c.cImGuizmo_BeginFrame(); // after ImGui's NewFrame (Renderer.beginUi), before any gizmo
-        _ = c.ImGui_Begin("Engine:", null, 0);
+        _ = c.ImGui_Begin("Sindic Engine:", null, 0);
         self.showPerformance(dt, gpuMs);
         if (c.ImGui_Button("Save Scene")) {
             try scene.serializeScene("scenes/scene.snd");

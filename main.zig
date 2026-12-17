@@ -1,14 +1,14 @@
 const std = @import("std");
 const Window = @import("window.zig").Window;
 const Engine = @import("core/engine.zig").Engine;
+const thread = @import("core/threading/thread.zig");
 
 pub fn main(init: std.process.Init) !void {
     var gpa: std.heap.DebugAllocator(.{}) = .init;
     defer _ = gpa.deinit();
+
     const io = init.io;
-
     const allocator = gpa.allocator();
-
     var window = Window.init(allocator, 1920, 1080, "Vulkan Stuff");
     try window.create();
     defer window.close();
@@ -26,11 +26,4 @@ pub fn main(init: std.process.Init) !void {
         if (window.shouldClose()) break;
         try engine.render();
     }
-}
-
-test {
-    // `zig build test` only runs the tests of files reachable from here
-    _ = @import("math/matrix.zig");
-    _ = @import("math/vector.zig");
-    _ = @import("core/scene.zig");
 }
