@@ -546,7 +546,6 @@ pub const Renderer = struct {
         defer physicalDeviceObj.deinit();
         try physicalDeviceObj.getDevices(self.context.instance);
         const device = physicalDeviceObj.pickBestDevice();
-        std.debug.print("[*] Selecting as best device:\n", .{});
         device.getDetails();
         // Copy the struct by value: it stays valid after the deferred deinit() frees the list.
         self.context.physicalDevice = device.*;
@@ -562,14 +561,11 @@ pub const Renderer = struct {
         };
 
         try check(c.vkCreateWin32SurfaceKHR(self.context.instance, &createSurfaceInfo, null, &self.context.surface));
-        std.debug.print("[*] Surface created\n", .{});
     }
 
     fn createLogicalDevice(self: *Renderer) !void {
         self.context.logicalDevice = try LogicalDevice.init(self.allocator, self.context.physicalDevice, self.context.surface);
-        if (self.context.logicalDevice.isInit()) {
-            std.debug.print("[*] Logical device created\n", .{});
-        }
+        if (self.context.logicalDevice.isInit()) {}
     }
 
     fn createFrames(self: *Renderer) !void {
@@ -577,7 +573,6 @@ pub const Renderer = struct {
         for (0..self.frameFlightCount) |index| {
             self.context.frames[index] = try FrameData.init(self.context.logicalDevice);
         }
-        std.debug.print("[*] Frames created\n", .{});
     }
 
     fn createVMA(self: *Renderer) !void {
@@ -653,7 +648,6 @@ pub const Renderer = struct {
             null,
             &self.context.swapchain,
         ));
-        std.debug.print("[*] Swapchain created\n", .{});
     }
 
     // Everything whose lifetime is tied to the swapchain extent
@@ -728,7 +722,6 @@ pub const Renderer = struct {
                 .subresourceRange = resourceRange,
             };
             try check(c.vkCreateImageView(self.context.logicalDevice.deviceHandler, &imageViewCreateInfo, null, imageView));
-            std.debug.print("[*] ImageView created\n", .{});
         }
         self.context.renderSemaphores = try self.allocator.alloc(c.VkSemaphore, imageCount);
         const semaphoreInfo: c.VkSemaphoreCreateInfo = .{ .sType = c.VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
@@ -877,7 +870,6 @@ pub const Renderer = struct {
             },
         };
         try check(c.vkCreateImageView(self.context.logicalDevice.deviceHandler, &viewInfo, null, &self.context.depthView));
-        std.debug.print("[*] Depth buffer created\n", .{});
     }
 
     fn destroyDepth(self: *Renderer) void {
@@ -949,7 +941,6 @@ pub const Renderer = struct {
                 .texture = texture,
                 .descriptorSet = descriptorSet,
             });
-            std.debug.print("[*] Mesh uploaded ({d} vertices)\n", .{mesh.vertices.len});
         }
     }
 
