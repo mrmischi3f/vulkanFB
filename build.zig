@@ -4,6 +4,10 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
+    const cpp_flags: []const []const u8 = &.{"-std=c++17"};
+    const c_flags: []const []const u8 = &.{"-std=c99"};
+    const boxc_flags: []const []const u8 = &.{"-std=gnu17"};
+
     // Vulkan SDK root, used to link against the loader (vulkan-1.lib).
     // Defaults to the VULKAN_SDK env var set by the SDK installer.
     // Env vars aren't tracked by the configure cache, so reading one poisons it
@@ -32,6 +36,72 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&install.step);
     }
 
+    const box3d = b.addLibrary(.{
+        .name = "box3d",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    box3d.root_module.addIncludePath(b.path("deps/box3d/include"));
+    box3d.root_module.addCSourceFiles(.{
+        .root = b.path("deps/box3d/src"),
+        .files = &.{
+            "aabb.c",
+            "arena_allocator.c",
+            "bitset.c",
+            "block_allocator.c",
+            "body.c",
+            "broad_phase.c",
+            "capsule.c",
+            "compound.c",
+            "constraint_graph.c",
+            "contact.c",
+            "contact_solver.c",
+            "convex_manifold.c",
+            "core.c",
+            "distance.c",
+            "distance_joint.c",
+            "dynamic_tree.c",
+            "height_field.c",
+            "hull.c",
+            "id_pool.c",
+            "island.c",
+            "joint.c",
+            "manifold.c",
+            "math_functions.c",
+            "mesh.c",
+            "mesh_contact.c",
+            "motor_joint.c",
+            "mover.c",
+            "parallel_for.c",
+            "parallel_joint.c",
+            "physics_world.c",
+            "prismatic_joint.c",
+            "recording.c",
+            "recording_replay.c",
+            "world_snapshot.c",
+            "revolute_joint.c",
+            "scheduler.c",
+            "sensor.c",
+            "shape.c",
+            "simd.c",
+            "solver.c",
+            "solver_set.c",
+            "sphere.c",
+            "spherical_joint.c",
+            "table.c",
+            "timer.c",
+            "triangle_manifold.c",
+            "types.c",
+            "weld_joint.c",
+            "wheel_joint.c",
+        },
+        .flags = boxc_flags,
+    });
+
     const exe = b.addExecutable(.{
         .name = "gl",
         .root_module = b.createModule(.{
@@ -50,6 +120,7 @@ pub fn build(b: *std.Build) void {
         "deps/imguizmo",
         "deps/cgltf",
         "deps/stb",
+        "deps/box3d/include",
     };
 
     // ---- C headers -> Zig ----
@@ -74,8 +145,6 @@ pub fn build(b: *std.Build) void {
 
     // ---- C/C++ dependencies, compiled into the exe ----
     for (include_dirs) |dir| exe.root_module.addIncludePath(b.path(dir));
-    const cpp_flags: []const []const u8 = &.{"-std=c++17"};
-    const c_flags: []const []const u8 = &.{"-std=c99"};
 
     // Header-only libraries: each has one file that compiles its implementation
     exe.root_module.addCSourceFile(.{ .file = b.path("deps/vma/vma.cpp"), .flags = cpp_flags });
@@ -115,6 +184,7 @@ pub fn build(b: *std.Build) void {
     } else {
         exe.step.dependOn(&b.addFail("Vulkan SDK not found: install it (sets VULKAN_SDK), or pass -Dvulkan-sdk=<path>").step);
     }
+    exe.root_module.linkLibrary(box3d);
     exe.root_module.linkSystemLibrary("vulkan-1", .{});
     exe.root_module.linkSystemLibrary("user32", .{});
     exe.root_module.linkSystemLibrary("gdi32", .{});
