@@ -10,7 +10,6 @@ pub const Thread = struct {
     pub fn wait(self: *Thread) void {
         _ = internals.WaitForSingleObject(self.handle, internals.INFINITE);
         _ = internals.CloseHandle(self.handle);
-        std.debug.print("Thread finished???", .{});
     }
 };
 
