@@ -95,16 +95,17 @@ pub const DebugUi = struct {
         // Clicking the name selects the object for the gizmo
         if (c.ImGui_IsItemClicked()) self.selected = index;
         if (open) {
-            self.showTransform(&obj.transform);
+            if (self.showTransform(&obj.transform)) obj.transformDirty = true;
             if (self.showMaterial(&obj.material)) obj.materialDirty = true;
             c.ImGui_TreePop();
         }
     }
 
-    fn showTransform(self: *DebugUi, t: *Transform) void {
+    fn showTransform(self: *DebugUi, t: *Transform) bool {
         _ = self;
+        var changed = false;
         c.ImGui_Text("Transform");
-        _ = c.ImGui_DragFloat3Ex("Position", &t.position.x, 0.05, 0, 0, "%.2f", 0);
+        changed = c.ImGui_DragFloat3Ex("Position", &t.position.x, 0.05, 0, 0, "%.2f", 0);
 
         // Stored in radians, edited in degrees
         var degrees = t.rotation.toArray();
@@ -112,9 +113,11 @@ pub const DebugUi = struct {
         if (c.ImGui_DragFloat3Ex("Rotation", &degrees, 1.0, 0, 0, "%.0f deg", 0)) {
             for (&degrees) |*d| d.* = std.math.degreesToRadians(d.*);
             t.rotation = Vec3.fromArray(degrees);
+            changed = true;
         }
 
-        _ = c.ImGui_DragFloat3Ex("Scale", &t.scale.x, 0.01, 0.01, 100, "%.2f", 0);
+        changed = c.ImGui_DragFloat3Ex("Scale", &t.scale.x, 0.01, 0.01, 100, "%.2f", 0) or changed;
+        return changed;
     }
 
     /// Returns true if any value changed, so the caller can upload the material again.
@@ -144,6 +147,11 @@ pub const DebugUi = struct {
         if (c.ImGui_GetIO().*.WantCaptureMouse) return true;
         // ImGuizmo draws outside any ImGui window, so ImGui doesn't count it: ask it directly
         return self.gizmoDrawn and (c.cImGuizmo_IsOver() or c.cImGuizmo_IsUsing());
+    }
+
+    /// True while the gizmo is dragging this object.
+    pub fn isDragging(self: *const DebugUi, index: usize) bool {
+        return self.gizmoDrawn and self.selected == index and c.cImGuizmo_IsUsing();
     }
 
     fn showGizmoControls(self: *DebugUi) void {
@@ -191,6 +199,8 @@ pub const DebugUi = struct {
         if (c.cImGuizmo_Manipulate(@ptrCast(&view), @ptrCast(&proj), self.gizmoOperation, mode, @ptrCast(&model))) {
             object.transform = Transform.fromMatrix(model);
         }
+        // Every frame of the drag, not only when it moved: this holds the body in place
+        if (c.cImGuizmo_IsUsing()) object.transformDirty = true;
         self.gizmoDrawn = true;
     }
 

@@ -190,6 +190,7 @@ pub fn build(b: *std.Build) void {
     exe.root_module.linkSystemLibrary("gdi32", .{});
     exe.root_module.linkSystemLibrary("comdlg32", .{});
     exe.root_module.linkSystemLibrary("dwmapi", .{});
+    exe.root_module.linkSystemLibrary("winmm", .{});
 
     //exe.subsystem = .Windows;
 

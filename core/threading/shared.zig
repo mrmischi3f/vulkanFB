@@ -14,6 +14,7 @@ pub const Shared = struct {
     commands: Queue(Command, 1024) = .{},
     /// The physics thread writes, the render thread reads.
     snapshots: TripleBuffer(Snapshot) = .{ .bufs = .{ .{}, .{}, .{} } },
+    allocator: ?std.mem.Allocator = null,
 
     pub fn setWindowSize(s: *Shared, width: u32, height: u32) void {
         s.window_size.store(@as(u64, width) << 32 | height, .release);
@@ -23,16 +24,30 @@ pub const Shared = struct {
         const v = s.window_size.load(.acquire);
         return .{ .width = @truncate(v >> 32), .height = @truncate(v) };
     }
+
+    pub fn setAllocator(s: *Shared, alloc: std.mem.Allocator) void {
+        s.allocator = alloc;
+    }
 };
 
 // ------------------------------------------------------------------ messages
 
 /// Requests to the physics thread. Add cases as your game needs them.
 pub const Command = union(enum) {
-    spawn: struct { id: u32, at: Transform },
+    /// Creates the body, or replaces the one that already has this id.
+    spawn: struct {
+        id: u32,
+        kind: BodyKind,
+        at: Transform,
+        /// Collision box in the object's local space, with scale already applied.
+        center: [3]f32,
+        half: [3]f32,
+    },
     despawn: u32,
     set_velocity: struct { id: u32, velocity: [3]f32 },
 };
+
+pub const BodyKind = enum { static, dynamic };
 
 pub const Transform = struct {
     pos: [3]f32 = .{ 0, 0, 0 },

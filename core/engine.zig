@@ -11,6 +11,10 @@ const ObjectId = scene_.ObjectId;
 const vertex = @import("vertex.zig");
 const Vec3 = @import("../math/vector.zig").Vec3;
 const modelLoader = @import("modelLoader.zig");
+const Shared = @import("threading/shared.zig").Shared;
+const BodyKind = @import("threading/shared.zig").BodyKind;
+const internals = @import("threading/internals.zig");
+const physics = @import("physics/engine.zig");
 
 /// Owns the Renderer (all Vulkan) and the Scene (all geometry) and drives them each frame.
 pub const Engine = struct {
@@ -20,28 +24,36 @@ pub const Engine = struct {
     scene: Scene,
     lightCube: ObjectId = 0, // small unlit cube marking the light; see syncLightCube
     window: *Window,
+    shared: *Shared,
     cameraController: CameraController = .{},
     debugUi: DebugUi = .{},
     lastFrameTime: ?std.Io.Timestamp = null,
 
-    pub fn create(alloc: std.mem.Allocator, io: std.Io, window: *Window) Engine {
+    pub fn create(alloc: std.mem.Allocator, io: std.Io, window: *Window, shared: *Shared) Engine {
         return .{
             .allocator = alloc,
             .io = io,
             .renderer = Renderer.create(alloc, io, window),
             .scene = Scene.init(alloc, io),
             .window = window,
+            .shared = shared,
         };
     }
 
     pub fn initialize(self: *Engine) !void {
         try self.renderer.initialize();
         // Geometry only goes into the scene; the renderer uploads it on the first frame
-        _ = try self.addModelFromFile("models/duck/Duck.gltf");
+        const duckId = try self.addModelFromFile("models/duck/Duck.gltf");
         const plainId = try self.addModelFromFile("models/box/Box.gltf");
 
         const plain = self.scene.getObject(plainId);
         plain.transform.scale = .{ .x = 10, .y = 0.1, .z = 10 };
+        self.enablePhysics(plainId, .static);
+
+        const duck = self.scene.getObject(duckId);
+        duck.transform.position.y = 5;
+        duck.transform.rotation.z = 0.5; // tilted, so it tumbles when it lands
+        self.enablePhysics(duckId, .dynamic);
 
         // A small cube at the light's position: select "Light" and drag it with the gizmo
         self.lightCube = try self.scene.constructObject("Light", &vertex.cube_vertices, &vertex.cube_indices);
@@ -78,15 +90,69 @@ pub const Engine = struct {
         return self.scene.addObject(std.fs.path.stem(path), model.mesh, .default, model.baseColor, .default);
     }
 
+    /// Starts simulating an object. Set its transform first.
+    pub fn enablePhysics(self: *Engine, id: ObjectId, kind: BodyKind) void {
+        const object = self.scene.getObject(id);
+        object.physics = kind;
+        object.transformDirty = true; // sendEdits() creates the body
+    }
+
+    /// Main thread -> physics: (re)creates the body of every object that was edited.
+    fn sendEdits(self: *Engine) void {
+        for (self.scene.objects.items, 0..) |*object, i| {
+            if (!object.transformDirty) continue;
+            const kind = object.physics orelse {
+                object.transformDirty = false;
+                continue;
+            };
+            const t = object.transform;
+            const sent = self.shared.commands.push(.{ .spawn = .{
+                .id = @intCast(i),
+                .kind = kind,
+                .at = .{ .pos = t.position.toArray(), .rot = t.toQuat() },
+                .center = object.bounds.center().mul(t.scale).toArray(),
+                .half = object.bounds.extents().mul(t.scale).toArray(),
+            } });
+            if (sent) object.transformDirty = false; // queue full: try again next frame
+        }
+    }
+
+    /// Physics -> main thread: moves the objects to where their bodies are now.
+    fn applySnapshot(self: *Engine) void {
+        const snapshot = self.shared.snapshots.latest();
+        const alpha = snapshot.alpha(internals.ticks(), physics.stepTicks());
+        for (snapshot.slice()) |body| {
+            if (self.debugUi.isDragging(body.id)) continue; // the mouse is in charge
+            const object = self.scene.getObject(body.id);
+            if (object.transformDirty) continue; // an edit is still waiting to be sent
+
+            const prev = Vec3.fromArray(body.prev.pos);
+            object.transform.position = prev.lerp(Vec3.fromArray(body.curr.pos), alpha);
+            object.transform.setQuat(nlerp(body.prev.rot, body.curr.rot, alpha));
+        }
+    }
+
+    /// Blends two rotations. Accurate enough for the small change in one physics step.
+    fn nlerp(a: [4]f32, b: [4]f32, t: f32) [4]f32 {
+        const va: @Vector(4, f32) = a;
+        var vb: @Vector(4, f32) = b;
+        if (@reduce(.Add, va * vb) < 0) vb = -vb; // q and -q are the same rotation: take the short way
+        const r = va + (vb - va) * @as(@Vector(4, f32), @splat(t));
+        return r / @as(@Vector(4, f32), @splat(@sqrt(@reduce(.Add, r * r))));
+    }
+
     pub fn render(self: *Engine) !void {
         const dt = self.frameTime();
         self.cameraController.update(&self.scene.camera, dt);
+
+        self.applySnapshot(); // before the UI, so the UI edits what is on screen
 
         // UI is built between beginUi() and drawFrame()
         const lightPosBefore = self.scene.lighting.lightPos;
         self.renderer.beginUi();
         try self.debugUi.draw(&self.scene, &self.cameraController, self.window, dt, self.renderer.gpuFrameMs());
         self.syncLightCube(lightPosBefore); // before any new object is added (getObject pointers)
+        self.sendEdits();
 
         // "Add Obj" picked a file: load it now. A bad file is reported, not fatal.
         if (self.debugUi.takeModelRequest()) |path| {

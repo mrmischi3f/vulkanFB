@@ -1,4 +1,5 @@
 const std = @import("std");
+const BodyKind = @import("threading/shared.zig").BodyKind;
 const AABB = @import("aabb.zig").Aabb;
 const matrix = @import("../math/matrix.zig");
 const Serializer = @import("../serialization/serializer.zig").Serializer;
@@ -68,6 +69,32 @@ pub const Transform = struct {
         return matrix.mul(t, matrix.mul(r, s));
     }
 
+    /// The rotation as a quaternion (xyzw), in the same Y * X * Z order as toMatrix().
+    pub fn toQuat(self: Transform) [4]f32 {
+        const sx = @sin(self.rotation.x * 0.5);
+        const cx = @cos(self.rotation.x * 0.5);
+        const sy = @sin(self.rotation.y * 0.5);
+        const cy = @cos(self.rotation.y * 0.5);
+        const sz = @sin(self.rotation.z * 0.5);
+        const cz = @cos(self.rotation.z * 0.5);
+        return .{
+            cy * sx * cz + sy * cx * sz,
+            sy * cx * cz - cy * sx * sz,
+            cy * cx * sz - sy * sx * cz,
+            cy * cx * cz + sy * sx * sz,
+        };
+    }
+
+    /// Sets the rotation from a unit quaternion (xyzw). Position and scale are kept.
+    pub fn setQuat(self: *Transform, q: [4]f32) void {
+        const x, const y, const z, const w = q;
+        var m = matrix.identity();
+        m[0] = .{ 1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y), 0 };
+        m[1] = .{ 2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x), 0 };
+        m[2] = .{ 2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y), 0 };
+        self.rotation = fromMatrix(m).rotation;
+    }
+
     /// The inverse of toMatrix(): splits translate * rotY * rotX * rotZ * scale back into
     /// position, rotation and scale. Used to write gizmo edits back. Assumes positive
     /// scale and no shear (true for anything toMatrix or the gizmo produces).
@@ -135,6 +162,8 @@ pub const Object = struct {
     materialDirty: bool = false,
     texture: ?Image = null, // base colour; null draws plain white
     unlit: bool = false, // drawn at full brightness, ignoring the lights (e.g. the light's own marker)
+    physics: ?BodyKind = null, // null: not simulated
+    transformDirty: bool = false, // edited in the UI: the physics body must be recreated
 };
 
 /// Copied to the GPU as push constants: must match the block in frag.glsl.

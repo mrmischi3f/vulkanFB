@@ -14,11 +14,13 @@ pub fn main(init: std.process.Init) !void {
 
     const io = init.io;
     const allocator = gpa.allocator();
+    shared.setAllocator(allocator);
+
     var window = Window.init(allocator, 1920, 1080, "Vulkan Stuff");
     try window.create();
     defer window.close();
 
-    var engine = Engine.create(allocator, io, &window);
+    var engine = Engine.create(allocator, io, &window, &shared);
     try engine.initialize();
     // Defers run in reverse: the engine (and its Vulkan surface) goes before the window
     defer engine.clean();
