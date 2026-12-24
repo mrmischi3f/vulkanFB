@@ -10,3 +10,5 @@
 
 #include "cgltf.h"
 #include "stb_image.h"
+
+#include "box3d/box3d.h"
